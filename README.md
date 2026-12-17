@@ -9,7 +9,7 @@ python_version: "3.11"
 app_file: app.py
 pinned: false
 license: mit
-short_description: Ayudas, licitaciones y plazos oficiales de España para agentes IA (MCP)
+short_description: Ayudas, licitaciones y plazos de España para agentes IA
 tags:
   - mcp
   - mcp-server
