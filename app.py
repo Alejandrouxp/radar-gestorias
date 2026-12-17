@@ -17,6 +17,17 @@ from radar import boe, bdns, placsp, plazos  # noqa: E402
 from radar.comunidades import COMUNIDADES  # noqa: E402
 from radar.perfil import TIPOS_CLIENTE, radar_cliente  # noqa: E402
 
+# Hugging Face Spaces gratuitos usan hardware "ZeroGPU", que exige al menos una función
+# marcada con @spaces.GPU al arrancar. Esta app no usa GPU: es una función vacía.
+try:
+    import spaces  # type: ignore
+
+    @spaces.GPU
+    def _zerogpu_requisito():
+        return None
+except ImportError:  # fuera de Hugging Face no hace falta
+    pass
+
 CCAA = [""] + list(COMUNIDADES)
 SECCIONES_BOE = list(boe.SECCIONES)
 
