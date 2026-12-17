@@ -13,7 +13,7 @@ os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
 
 import gradio as gr  # noqa: E402
 
-from radar import boe, bdns, placsp, plazos  # noqa: E402
+from radar import acceso, boe, bdns, placsp, plazos  # noqa: E402
 from radar.comunidades import COMUNIDADES  # noqa: E402
 from radar.perfil import TIPOS_CLIENTE, radar_cliente  # noqa: E402
 
@@ -43,7 +43,11 @@ def _num(x, defecto=None):
         return defecto
 
 
-def _seguro(fn, *a, **k):
+def _seguro(request: gr.Request | None, fn, *a, **k):
+    try:
+        acceso.comprobar(getattr(request, "headers", None), getattr(getattr(request, "client", None), "host", None))
+    except acceso.LimiteSuperado as e:
+        raise gr.Error(str(e)) from e
     try:
         return json.dumps(fn(*a, **k), ensure_ascii=False, default=str)
     except ValueError as e:
@@ -53,7 +57,7 @@ def _seguro(fn, *a, **k):
 # ------------------------------------------------------------------ herramientas
 
 def radar_de_cliente(tipo_cliente: str, comunidad: str, palabras_clave: str = "", cnae: str = "",
-                     cpv: str = "", incluir_licitaciones: bool = True) -> str:
+                     cpv: str = "", incluir_licitaciones: bool = True, request: gr.Request = None) -> str:
     """Busca ayudas/subvenciones abiertas y licitaciones públicas en plazo que encajan con un cliente de una gestoría.
 
     Cruza la Base de Datos Nacional de Subvenciones (BDNS) y la Plataforma de Contratación del Sector Público.
@@ -67,13 +71,13 @@ def radar_de_cliente(tipo_cliente: str, comunidad: str, palabras_clave: str = ""
         cpv: Código CPV (o prefijo) de lo que vende el cliente, para filtrar licitaciones (ej. "7231" servicios informáticos). Opcional.
         incluir_licitaciones: Si también se buscan licitaciones públicas en plazo.
     """
-    return _seguro(radar_cliente, tipo_cliente, comunidad, palabras_clave or "", cnae or None, cpv or None,
+    return _seguro(request, radar_cliente, tipo_cliente, comunidad, palabras_clave or "", cnae or None, cpv or None,
                    bool(incluir_licitaciones))
 
 
 def buscar_ayudas(texto: str = "", comunidad: str = "", beneficiario: str = "", finalidad: str = "",
                   cnae: str = "", dias_atras: float = 90, solo_abiertas: bool = True,
-                  max_resultados: float = 20) -> str:
+                  max_resultados: float = 20, request: gr.Request = None) -> str:
     """Busca convocatorias de ayudas y subvenciones públicas en la Base de Datos Nacional de Subvenciones (BDNS).
 
     Calcula si el plazo de solicitud está abierto, próximo o cerrado, y estima la fecha de fin cuando
@@ -89,11 +93,11 @@ def buscar_ayudas(texto: str = "", comunidad: str = "", beneficiario: str = "", 
         solo_abiertas: Si solo se devuelven las abiertas o próximas a abrir.
         max_resultados: Número máximo de resultados.
     """
-    return _seguro(bdns.buscar_ayudas, texto or "", comunidad or None, beneficiario or None, finalidad or None,
+    return _seguro(request, bdns.buscar_ayudas, texto or "", comunidad or None, beneficiario or None, finalidad or None,
                    cnae or None, int(_num(dias_atras, 90)), bool(solo_abiertas), int(_num(max_resultados, 20)))
 
 
-def ficha_ayuda(codigo_bdns: str) -> str:
+def ficha_ayuda(codigo_bdns: str, request: gr.Request = None) -> str:
     """Devuelve la ficha completa de una convocatoria de ayudas por su código BDNS, con el estado de su plazo.
 
     Args:
@@ -106,12 +110,12 @@ def ficha_ayuda(codigo_bdns: str) -> str:
         d["fuente"] = bdns.FUENTE
         return d
 
-    return _seguro(_ficha, codigo_bdns)
+    return _seguro(request, _ficha, codigo_bdns)
 
 
 def buscar_licitaciones(texto: str = "", comunidad: str = "", cpv: str = "", tipo_contrato: str = "",
                         importe_min: float | None = None, importe_max: float | None = None,
-                        max_resultados: float = 20) -> str:
+                        max_resultados: float = 20, request: gr.Request = None) -> str:
     """Busca licitaciones públicas en plazo de presentación de ofertas en la Plataforma de Contratación del Sector Público.
 
     Args:
@@ -123,12 +127,12 @@ def buscar_licitaciones(texto: str = "", comunidad: str = "", cpv: str = "", tip
         importe_max: Importe máximo sin IVA en euros. Opcional.
         max_resultados: Número máximo de resultados.
     """
-    return _seguro(placsp.buscar_licitaciones, texto or "", comunidad or None, cpv or None, tipo_contrato or None,
+    return _seguro(request, placsp.buscar_licitaciones, texto or "", comunidad or None, cpv or None, tipo_contrato or None,
                    _num(importe_min), _num(importe_max), True, int(_num(max_resultados, 20)))
 
 
 def calcular_plazo(fecha_notificacion: str, cantidad: float, unidad: str = "dias_habiles",
-                   comunidades: str = "", festivos_locales: str = "") -> str:
+                   comunidades: str = "", festivos_locales: str = "", request: gr.Request = None) -> str:
     """Calcula el último día de un plazo administrativo según el artículo 30 de la Ley 39/2015.
 
     Usa el calendario oficial de días inhábiles publicado en el BOE (sábados, domingos, festivos nacionales y autonómicos).
@@ -140,11 +144,11 @@ def calcular_plazo(fecha_notificacion: str, cantidad: float, unidad: str = "dias
         comunidades: Comunidades autónomas a considerar, separadas por comas (la del interesado y la del órgano). Ej. "madrid" o "madrid, cataluna".
         festivos_locales: Festivos locales del municipio, separados por comas (AAAA-MM-DD). Opcional.
     """
-    return _seguro(plazos.calcular_vencimiento, fecha_notificacion, int(_num(cantidad, 0)), unidad or "dias_habiles",
+    return _seguro(request, plazos.calcular_vencimiento, fecha_notificacion, int(_num(cantidad, 0)), unidad or "dias_habiles",
                    _lista(comunidades), _lista(festivos_locales))
 
 
-def contar_dias_habiles(desde: str, hasta: str, comunidades: str = "", festivos_locales: str = "") -> str:
+def contar_dias_habiles(desde: str, hasta: str, comunidades: str = "", festivos_locales: str = "", request: gr.Request = None) -> str:
     """Cuenta los días hábiles (Ley 39/2015) entre dos fechas: excluye la primera e incluye la última.
 
     Args:
@@ -153,10 +157,10 @@ def contar_dias_habiles(desde: str, hasta: str, comunidades: str = "", festivos_
         comunidades: Comunidades autónomas a considerar, separadas por comas. Opcional.
         festivos_locales: Festivos locales, separados por comas (AAAA-MM-DD). Opcional.
     """
-    return _seguro(plazos.contar_dias_habiles, desde, hasta, _lista(comunidades), _lista(festivos_locales))
+    return _seguro(request, plazos.contar_dias_habiles, desde, hasta, _lista(comunidades), _lista(festivos_locales))
 
 
-def boe_del_dia(fecha: str = "", texto: str = "", secciones: str = "") -> str:
+def boe_del_dia(fecha: str = "", texto: str = "", secciones: str = "", request: gr.Request = None) -> str:
     """Lista las disposiciones y anuncios del Boletín Oficial del Estado (BOE) de un día.
 
     Args:
@@ -164,10 +168,10 @@ def boe_del_dia(fecha: str = "", texto: str = "", secciones: str = "") -> str:
         texto: Palabras que deben aparecer en el título o el departamento. Opcional.
         secciones: Secciones separadas por comas: 1 (disposiciones generales), 2A, 2B (oposiciones), 3 (otras disposiciones), 4, 5A (contratación), 5B (otros anuncios, extractos de ayudas), 5C, T. Opcional.
     """
-    return _seguro(boe.sumario, fecha or None, texto or "", _lista(secciones))
+    return _seguro(request, boe.sumario, fecha or None, texto or "", _lista(secciones))
 
 
-def buscar_en_boe(texto: str, dias: float = 7, secciones: str = "") -> str:
+def buscar_en_boe(texto: str, dias: float = 7, secciones: str = "", request: gr.Request = None) -> str:
     """Busca un texto en los sumarios del BOE de los últimos días (máximo 31).
 
     Args:
@@ -175,7 +179,7 @@ def buscar_en_boe(texto: str, dias: float = 7, secciones: str = "") -> str:
         dias: Número de días hacia atrás (1-31).
         secciones: Secciones separadas por comas (1, 2A, 2B, 3, 4, 5A, 5B, 5C, T). Opcional.
     """
-    return _seguro(boe.buscar_en_boe, texto, int(_num(dias, 7)), _lista(secciones))
+    return _seguro(request, boe.buscar_en_boe, texto, int(_num(dias, 7)), _lista(secciones))
 
 
 # ------------------------------------------------------------------ interfaz

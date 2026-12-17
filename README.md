@@ -95,6 +95,22 @@ Cada noviembre el BOE publica el calendario del año siguiente ("Resolución …
 python scripts/actualizar_inhabiles.py BOE-A-2026-23826
 ```
 
+## Planes y claves de acceso
+
+Por defecto el servidor es libre. Quien lo despliegue puede activar un límite gratuito y claves de pago con variables de entorno (en Hugging Face: *Settings → Variables and secrets*):
+
+| Variable | Qué hace |
+|---|---|
+| `RADAR_LIMITE_GRATIS` | Consultas al día por IP sin clave (0 = sin límite) |
+| `RADAR_CLAVES` (secreto) | Claves de pago: `clave1:pro,clave2:despacho` |
+| `RADAR_URL_PLANES` | Enlace a la página de planes que se muestra al llegar al límite |
+
+Los clientes envían su clave en la cabecera `X-API-Key` (o `Authorization: Bearer …`):
+
+```json
+{"mcpServers": {"radar-gestorias": {"url": "https://andruxp-radar-gestorias.hf.space/gradio_api/mcp/", "headers": {"X-API-Key": "TU_CLAVE"}}}}
+```
+
 ## Límites y avisos
 
 - Resultados **orientativos**: verifica siempre en la convocatoria, el pliego o la norma oficial.
