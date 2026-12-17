@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radar Gestorías · Ayudas, licitaciones y plazos para cada cliente</title>
+<meta name="description" content="Dile a tu asistente de IA qué cliente tienes y te dice qué ayudas, subvenciones y licitaciones abiertas le encajan, con el plazo calculado en días hábiles. Para gestorías, asesorías y despachos.">
+<meta property="og:title" content="Radar Gestorías">
+<meta property="og:description" content="Ayudas, subvenciones y licitaciones abiertas que encajan a cada cliente, con el plazo en días hábiles. Datos oficiales de BDNS, Plataforma de Contratación y BOE.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="es_ES">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📡</text></svg>">
+<style>
+:root{
+  --ink:#0f1b2d; --ink-2:#3b4a5e; --muted:#64748b; --line:#e3e8ef;
+  --bg:#ffffff; --soft:#f6f8fb; --navy:#13294b; --accent:#e8590c; --accent-2:#fff1e8;
+  --ok:#0f7b4b; --ok-bg:#e7f6ee; --warn:#a15c00; --warn-bg:#fff6e0;
+  --r:14px; --max:1080px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:var(--ink);background:var(--bg);line-height:1.6;font-size:17px;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+.wrap{max-width:var(--max);margin:0 auto;padding:0 22px}
+h1,h2,h3{line-height:1.2;letter-spacing:-.015em;margin:0}
+h1{font-size:clamp(2rem,4.6vw,3.15rem);font-weight:800}
+h2{font-size:clamp(1.6rem,3vw,2.2rem);font-weight:800;margin-bottom:14px}
+h3{font-size:1.12rem;font-weight:700;margin-bottom:6px}
+p{margin:0 0 12px}
+.lead{font-size:1.18rem;color:var(--ink-2);max-width:640px}
+.eyebrow{display:inline-block;font-size:.82rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--accent);margin-bottom:12px}
+section{padding:76px 0}
+.soft{background:var(--soft);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.center{text-align:center}
+.center .lead{margin-left:auto;margin-right:auto}
+
+/* nav */
+header.nav{position:sticky;top:0;z-index:10;background:rgba(255,255,255,.92);backdrop-filter:saturate(180%) blur(8px);border-bottom:1px solid var(--line)}
+header.nav .wrap{display:flex;align-items:center;justify-content:space-between;height:62px;gap:16px}
+.brand{display:flex;align-items:center;gap:9px;font-weight:800;text-decoration:none;font-size:1.06rem}
+.brand span.dot{width:30px;height:30px;border-radius:8px;background:var(--navy);display:grid;place-items:center;color:#fff;font-size:16px}
+nav.links{display:flex;gap:22px;align-items:center;font-size:.95rem}
+nav.links a{text-decoration:none;color:var(--ink-2)}
+nav.links a:hover{color:var(--ink)}
+nav.links a.btn-primary,nav.links a.btn-primary:hover{color:#fff}
+@media(max-width:760px){nav.links a.hide-m{display:none}}
+
+/* buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:13px 22px;border-radius:10px;font-weight:700;text-decoration:none;font-size:1rem;border:2px solid transparent;transition:transform .08s ease,background .15s ease}
+.btn:hover{transform:translateY(-1px)}
+.btn-primary{background:var(--accent);color:#fff}
+.btn-primary:hover{background:#cf4f0a}
+.btn-ghost{border-color:var(--line);background:#fff;color:var(--ink)}
+.btn-ghost:hover{border-color:#c9d2de}
+.btn-sm{padding:8px 15px;font-size:.92rem}
+.btn-block{width:100%}
+.ctas{display:flex;flex-wrap:wrap;gap:12px;margin-top:26px}
+
+/* hero */
+.hero{padding:70px 0 60px;background:linear-gradient(180deg,#fff 0%,#f7f9fc 100%)}
+.hero .grid{display:grid;grid-template-columns:1.05fr .95fr;gap:46px;align-items:center}
+@media(max-width:900px){.hero .grid{grid-template-columns:1fr}}
+.hero h1 em{font-style:normal;color:var(--accent)}
+.trust{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:22px;font-size:.9rem;color:var(--muted)}
+.trust b{color:var(--ink-2);font-weight:600}
+
+/* mock chat */
+.mock{background:#fff;border:1px solid var(--line);border-radius:18px;box-shadow:0 18px 50px -20px rgba(19,41,75,.25);overflow:hidden}
+.mock .bar{display:flex;align-items:center;gap:6px;padding:11px 14px;border-bottom:1px solid var(--line);background:var(--soft);font-size:.8rem;color:var(--muted)}
+.mock .bar i{width:10px;height:10px;border-radius:50%;background:#d7dde6;display:inline-block}
+.mock .body{padding:18px;display:flex;flex-direction:column;gap:12px;font-size:.93rem}
+.bubble{padding:11px 14px;border-radius:12px;max-width:92%}
+.bubble.me{align-self:flex-end;background:var(--navy);color:#fff;border-bottom-right-radius:4px}
+.bubble.ai{background:var(--soft);border:1px solid var(--line);border-bottom-left-radius:4px}
+.res{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.item{background:#fff;border:1px solid var(--line);border-radius:10px;padding:9px 11px}
+.item .t{font-weight:600;font-size:.9rem;line-height:1.35}
+.item .m{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;font-size:.76rem}
+.tag{padding:2px 8px;border-radius:99px;font-weight:600}
+.tag.ok{background:var(--ok-bg);color:var(--ok)}
+.tag.warn{background:var(--warn-bg);color:var(--warn)}
+.tag.n{background:#eef2f7;color:var(--ink-2)}
+.mock .note{font-size:.74rem;color:var(--muted);text-align:center;padding:0 14px 14px}
+
+/* cards */
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:34px}
+@media(max-width:860px){.cards{grid-template-columns:1fr}}
+.card{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:24px}
+.card .ic{width:42px;height:42px;border-radius:10px;background:var(--accent-2);display:grid;place-items:center;font-size:21px;margin-bottom:14px}
+.card p{color:var(--ink-2);font-size:.98rem;margin:0}
+
+/* steps */
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:34px;counter-reset:s}
+@media(max-width:860px){.steps{grid-template-columns:1fr}}
+.step{position:relative;padding:24px 24px 22px;border-radius:var(--r);background:#fff;border:1px solid var(--line)}
+.step::before{counter-increment:s;content:counter(s);display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--navy);color:#fff;font-weight:800;margin-bottom:14px}
+.step p{color:var(--ink-2);font-size:.98rem;margin:0}
+
+/* two col */
+.two{display:grid;grid-template-columns:1fr 1fr;gap:44px;align-items:start}
+@media(max-width:860px){.two{grid-template-columns:1fr}}
+ul.check{list-style:none;padding:0;margin:16px 0 0}
+ul.check li{position:relative;padding-left:30px;margin-bottom:11px;color:var(--ink-2)}
+ul.check li::before{content:"✓";position:absolute;left:0;top:1px;width:20px;height:20px;border-radius:50%;background:var(--ok-bg);color:var(--ok);font-size:.78rem;font-weight:800;display:grid;place-items:center}
+.who{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.who span{background:#fff;border:1px solid var(--line);border-radius:99px;padding:7px 14px;font-size:.93rem;font-weight:600}
+.calc{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:22px}
+.calc .row{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px dashed var(--line);font-size:.95rem}
+.calc .row:last-child{border-bottom:0}
+.calc .row span:first-child{color:var(--muted)}
+.calc .big{font-size:1.35rem;font-weight:800;color:var(--navy)}
+
+/* pricing */
+.plans{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:36px;align-items:stretch}
+@media(max-width:900px){.plans{grid-template-columns:1fr;max-width:460px;margin-left:auto;margin-right:auto}}
+.plan{background:#fff;border:1px solid var(--line);border-radius:18px;padding:28px 24px;display:flex;flex-direction:column;text-align:left;position:relative}
+.plan.feat{border:2px solid var(--accent);box-shadow:0 16px 40px -22px rgba(232,89,12,.55)}
+.plan .badge{position:absolute;top:-13px;left:24px;background:var(--accent);color:#fff;font-size:.76rem;font-weight:800;padding:4px 11px;border-radius:99px;letter-spacing:.03em}
+.plan .name{font-weight:800;font-size:1.15rem}
+.plan .price{font-size:2.5rem;font-weight:800;letter-spacing:-.02em;margin:10px 0 0}
+.plan .price small{font-size:1rem;font-weight:600;color:var(--muted)}
+.plan .sub{color:var(--muted);font-size:.9rem;margin-bottom:6px}
+.plan ul.check{flex:1;margin-bottom:22px}
+.plan ul.check li{font-size:.96rem}
+.fine{font-size:.88rem;color:var(--muted);margin-top:22px}
+.extra{margin-top:26px;background:var(--navy);color:#fff;border-radius:18px;padding:26px 28px;display:flex;gap:22px;align-items:center;justify-content:space-between;flex-wrap:wrap;text-align:left}
+.extra p{color:#c9d5e8;margin:4px 0 0;max-width:640px}
+.extra .p{font-weight:800;font-size:1.3rem;white-space:nowrap}
+
+/* faq */
+.faq{max-width:780px;margin:30px auto 0}
+details{background:#fff;border:1px solid var(--line);border-radius:12px;padding:0 20px;margin-bottom:10px}
+summary{cursor:pointer;list-style:none;padding:17px 0;font-weight:700;display:flex;justify-content:space-between;gap:14px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";font-size:1.3rem;line-height:1;color:var(--muted)}
+details[open] summary::after{content:"–"}
+details p{color:var(--ink-2);padding-bottom:16px;margin:0}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.86em;background:#eef2f7;padding:1px 6px;border-radius:5px}
+pre{background:var(--navy);color:#e6edf7;padding:14px 16px;border-radius:10px;overflow:auto;font-size:.82rem;line-height:1.5;margin:4px 0 16px}
+pre code{background:none;padding:0;color:inherit}
+
+/* final cta + footer */
+.final{background:var(--navy);color:#fff}
+.final .lead{color:#c9d5e8}
+.final .btn-ghost{background:transparent;color:#fff;border-color:rgba(255,255,255,.35)}
+footer{padding:36px 0 46px;font-size:.88rem;color:var(--muted);border-top:1px solid var(--line)}
+footer .cols{display:flex;justify-content:space-between;gap:26px;flex-wrap:wrap}
+footer a{color:var(--ink-2)}
+footer p{max-width:620px}
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="#"><span class="dot">📡</span> Radar Gestorías</a>
+    <nav class="links">
+      <a class="hide-m" href="#como-funciona">Cómo funciona</a>
+      <a class="hide-m" href="#planes">Planes</a>
+      <a class="hide-m" href="#preguntas">Preguntas</a>
+      <a class="btn btn-primary btn-sm" href="https://huggingface.co/spaces/Andruxp/radar-gestorias" target="_blank" rel="noopener">Probar gratis</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+<!-- HERO -->
+<section class="hero">
+  <div class="wrap grid">
+    <div>
+      <span class="eyebrow">Para gestorías, asesorías y despachos</span>
+      <h1>Qué ayudas y licitaciones le encajan a <em>cada cliente</em>, con el plazo ya calculado</h1>
+      <p class="lead" style="margin-top:18px">Describe al cliente ("autónomo de hostelería en Madrid") y el Radar busca en las fuentes oficiales las subvenciones abiertas y los concursos públicos en plazo, y te dice hasta qué día hay para presentar, en días hábiles.</p>
+      <div class="ctas">
+        <a class="btn btn-primary" href="https://huggingface.co/spaces/Andruxp/radar-gestorias" target="_blank" rel="noopener">Probar gratis ahora</a>
+        <a class="btn btn-ghost" href="#planes">Ver planes</a>
+      </div>
+      <div class="trust">
+        <span>✓ <b>Sin registro</b> para probar</span>
+        <span>✓ <b>30 consultas al día</b> gratis</span>
+        <span>✓ Funciona con <b>Claude, ChatGPT, Cursor…</b></span>
+      </div>
+    </div>
+
+    <div class="mock" aria-label="Ejemplo de uso">
+      <div class="bar"><i></i><i></i><i></i>&nbsp; Tu asistente de IA + Radar Gestorías</div>
+      <div class="body">
+        <div class="bubble me">¿Qué ayudas abiertas hay para un cliente autónomo de hostelería en Madrid?</div>
+        <div class="bubble ai">
+          He encontrado varias convocatorias abiertas que le encajan. Las más urgentes:
+          <div class="res">
+            <div class="item">
+              <div class="t">Ayudas a la digitalización del pequeño comercio y hostelería</div>
+              <div class="m"><span class="tag warn">Cierra en 6 días hábiles</span><span class="tag n">Comunidad de Madrid</span></div>
+            </div>
+            <div class="item">
+              <div class="t">Subvenciones para la contratación indefinida de jóvenes</div>
+              <div class="m"><span class="tag ok">Abierta · fin estimado 15/02</span><span class="tag n">Estatal</span></div>
+            </div>
+            <div class="item">
+              <div class="t">Licitación: servicio de cafetería en centro municipal</div>
+              <div class="m"><span class="tag ok">Ofertas hasta 22/01</span><span class="tag n">Ayuntamiento</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="note">Ejemplo ilustrativo. Los resultados reales salen de la BDNS, la Plataforma de Contratación y el BOE.</div>
+    </div>
+  </div>
+</section>
+
+<!-- PROBLEMA / QUÉ HACE -->
+<section>
+  <div class="wrap center">
+    <span class="eyebrow">El problema</span>
+    <h2>Revisar convocatorias a mano cliente por cliente no escala</h2>
+    <p class="lead">Las ayudas están repartidas entre el Estado, 17 comunidades y miles de ayuntamientos. Muchas no dicen la fecha de cierre, solo "quince días hábiles desde la publicación". El Radar hace ese trabajo por ti.</p>
+    <div class="cards" style="text-align:left">
+      <div class="card">
+        <div class="ic">🎯</div>
+        <h3>Ayudas y subvenciones</h3>
+        <p>Busca en la Base de Datos Nacional de Subvenciones (BDNS) las convocatorias abiertas o a punto de abrir que encajan con el tipo de cliente, su comunidad y su actividad.</p>
+      </div>
+      <div class="card">
+        <div class="ic">📑</div>
+        <h3>Licitaciones públicas</h3>
+        <p>Concursos de la Plataforma de Contratación del Sector Público que siguen en plazo de ofertas, filtrados por comunidad, sector (CPV), tipo de contrato e importe.</p>
+      </div>
+      <div class="card">
+        <div class="ic">🗓️</div>
+        <h3>Plazos en días hábiles</h3>
+        <p>Calcula el último día de un plazo administrativo (Ley 39/2015) con los festivos nacionales y de cada comunidad del calendario oficial del BOE.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- CÓMO FUNCIONA -->
+<section class="soft" id="como-funciona">
+  <div class="wrap center">
+    <span class="eyebrow">Cómo funciona</span>
+    <h2>En marcha en cinco minutos</h2>
+    <p class="lead">Puedes usarlo desde la web, sin instalar nada, o conectarlo a tu asistente de IA para preguntarle en lenguaje normal.</p>
+    <div class="steps" style="text-align:left">
+      <div class="step">
+        <h3>Pruébalo en la web</h3>
+        <p>Abre la página de prueba, elige el tipo de cliente y la comunidad, y mira los resultados al momento. Sin registro.</p>
+      </div>
+      <div class="step">
+        <h3>Conéctalo a tu IA</h3>
+        <p>Añade el Radar a Claude, ChatGPT, Cursor o cualquier asistente compatible con MCP pegando una dirección. Te lo explicamos abajo.</p>
+      </div>
+      <div class="step">
+        <h3>Pregunta por tus clientes</h3>
+        <p>"¿Qué hay abierto para esta pyme de construcción en Andalucía?" Tu asistente consulta el Radar y te responde con enlaces y plazos.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- PARA QUIÉN + PLAZOS -->
+<section>
+  <div class="wrap two">
+    <div>
+      <span class="eyebrow">Para quién</span>
+      <h2>Pensado para quien asesora a empresas y autónomos</h2>
+      <div class="who">
+        <span>Gestorías</span><span>Asesorías fiscales y laborales</span><span>Despachos de abogados</span><span>Consultoras de subvenciones</span><span>Asociaciones empresariales</span>
+      </div>
+      <ul class="check">
+        <li>Ofrece a tus clientes un servicio nuevo: avisarles de ayudas que no conocían.</li>
+        <li>Detecta licitaciones a las que tus clientes pueden presentarse antes de que cierren.</li>
+        <li>Evita errores de cómputo de plazos con los festivos de cada comunidad.</li>
+        <li>Siempre con enlace a la fuente oficial para comprobarlo.</li>
+      </ul>
+    </div>
+    <div class="calc" aria-label="Ejemplo de cálculo de plazo">
+      <h3 style="margin-bottom:10px">Ejemplo: calcular un plazo</h3>
+      <div class="row"><span>Publicación del extracto</span><span>1 de diciembre de 2026</span></div>
+      <div class="row"><span>Plazo</span><span>15 días hábiles</span></div>
+      <div class="row"><span>Comunidad</span><span>Madrid</span></div>
+      <div class="row"><span>Se saltan</span><span>fines de semana, 7 dic. (Madrid) y 8 dic. (nacional)</span></div>
+      <div class="row"><span>Último día para presentar</span><span class="big">Jueves 24 de diciembre</span></div>
+      <p class="fine" style="margin:12px 0 0">Usa el calendario oficial de días inhábiles publicado en el BOE para cada año. Los festivos locales se pueden añadir.</p>
+    </div>
+  </div>
+</section>
+
+<!-- PLANES -->
+<section class="soft" id="planes">
+  <div class="wrap center">
+    <span class="eyebrow">Planes</span>
+    <h2>Empieza gratis. Paga solo si te resulta útil.</h2>
+    <p class="lead">Sin permanencia: puedes cancelar cuando quieras. Precios con IVA incluido.</p>
+
+    <div class="plans">
+      <div class="plan">
+        <div class="name">Gratis</div>
+        <div class="price">0 €</div>
+        <div class="sub">Para probarlo</div>
+        <ul class="check">
+          <li>30 consultas al día</li>
+          <li>Todas las herramientas: ayudas, licitaciones, plazos y BOE</li>
+          <li>Web de prueba y conexión con tu IA</li>
+          <li>Sin registro</li>
+        </ul>
+        <a class="btn btn-ghost btn-block" href="https://huggingface.co/spaces/Andruxp/radar-gestorias" target="_blank" rel="noopener">Probar gratis</a>
+      </div>
+
+      <div class="plan feat">
+        <span class="badge">RECOMENDADO</span>
+        <div class="name">Pro</div>
+        <div class="price">19 € <small>/mes</small></div>
+        <div class="sub">Para un profesional</div>
+        <ul class="check">
+          <li>Consultas sin límite diario</li>
+          <li>1 clave de acceso personal</li>
+          <li>Todas las herramientas</li>
+          <li>Ayuda por email para conectarlo</li>
+        </ul>
+        <a class="btn btn-primary btn-block" href="https://buy.stripe.com/3cIaEZ2VZdE2aRC7h75J600" target="_blank" rel="noopener">Suscribirme a Pro</a>
+      </div>
+
+      <div class="plan">
+        <div class="name">Despacho</div>
+        <div class="price">49 € <small>/mes</small></div>
+        <div class="sub">Para un equipo</div>
+        <ul class="check">
+          <li>Consultas sin límite diario</li>
+          <li>Hasta 5 claves de acceso, una por persona</li>
+          <li>Todas las herramientas</li>
+          <li>Ayuda por email para conectarlo</li>
+        </ul>
+        <a class="btn btn-ghost btn-block" href="https://buy.stripe.com/00w14paorarQaRC7h75J601" target="_blank" rel="noopener">Suscribirme a Despacho</a>
+      </div>
+    </div>
+
+    <p class="fine">Pago seguro con Stripe. Tras el pago recibirás tu clave de acceso por email.</p>
+
+    <div class="extra">
+      <div>
+        <h3>¿Prefieres que te lo dejemos funcionando?</h3>
+        <p>Instalación a medida: lo conectamos a la herramienta de IA que uses en el despacho y lo ajustamos a los perfiles de tus clientes.</p>
+      </div>
+      <div class="p">desde 150 €</div>
+    </div>
+  </div>
+</section>
+
+<!-- FAQ -->
+<section id="preguntas">
+  <div class="wrap">
+    <div class="center">
+      <span class="eyebrow">Preguntas frecuentes</span>
+      <h2>Lo que suelen preguntarnos</h2>
+    </div>
+    <div class="faq">
+      <details>
+        <summary>¿Necesito saber de informática?</summary>
+        <p>No. Puedes usar la web de prueba directamente. Para conectarlo a tu asistente de IA basta con copiar y pegar una dirección en sus ajustes, y si lo prefieres te lo dejamos instalado.</p>
+      </details>
+      <details>
+        <summary>¿De dónde salen los datos?</summary>
+        <p>De fuentes oficiales y públicas: la Base de Datos Nacional de Subvenciones (BDNS), la Plataforma de Contratación del Sector Público y el Boletín Oficial del Estado (BOE). Cada resultado incluye el enlace a la fuente.</p>
+      </details>
+      <details>
+        <summary>¿Los resultados son definitivos?</summary>
+        <p>Son orientativos. El Radar te ahorra la búsqueda y el cálculo, pero antes de presentar nada hay que comprobar siempre la convocatoria, el pliego o la norma oficial. Las licitaciones de algunas comunidades con plataforma propia pueden aparecer con retraso.</p>
+      </details>
+      <details>
+        <summary>¿Qué es eso de MCP y cómo lo conecto a mi IA?</summary>
+        <p>MCP es el sistema estándar con el que los asistentes de IA (Claude, ChatGPT, Cursor, VS Code…) usan herramientas externas. En los ajustes de conectores de tu asistente, añade esta dirección:</p>
+        <pre><code>https://andruxp-radar-gestorias.hf.space/gradio_api/mcp/</code></pre>
+        <p>Si tienes plan de pago, añade además tu clave en la cabecera <code>X-API-Key</code>. Te mandamos las instrucciones con la clave.</p>
+      </details>
+      <details>
+        <summary>¿Calcula plazos judiciales?</summary>
+        <p>No. Solo plazos del procedimiento administrativo (Ley 39/2015, artículo 30): días hábiles, naturales, meses y años, con festivos nacionales y autonómicos. Los festivos locales hay que indicarlos.</p>
+      </details>
+      <details>
+        <summary>¿Puedo cancelar cuando quiera?</summary>
+        <p>Sí. Es una suscripción mensual sin permanencia.</p>
+      </details>
+      <details>
+        <summary>¿Tengo que dar datos de mis clientes?</summary>
+        <p>No hace falta dar nombres ni datos personales de tus clientes: basta con describir el perfil (tipo de cliente, comunidad, actividad).</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+<!-- CTA FINAL -->
+<section class="final">
+  <div class="wrap center">
+    <h2>Encuentra hoy la próxima ayuda para un cliente</h2>
+    <p class="lead">Pruébalo gratis con un cliente real. Si te ahorra tiempo, pásate a Pro.</p>
+    <div class="ctas" style="justify-content:center">
+      <a class="btn btn-primary" href="https://huggingface.co/spaces/Andruxp/radar-gestorias" target="_blank" rel="noopener">Probar gratis ahora</a>
+      <a class="btn btn-ghost" href="#planes">Ver planes</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap cols">
+    <div>
+      <p><b style="color:var(--ink)">📡 Radar Gestorías</b><br>
+      Resultados orientativos: verifica siempre en la fuente oficial. Este servicio no está afiliado a ninguna administración pública.</p>
+      <p>Fuentes: Base de Datos Nacional de Subvenciones y Plataforma de Contratación del Sector Público (Ministerio de Hacienda); Agencia Estatal Boletín Oficial del Estado. Reutilización de información del sector público conforme a la Ley 37/2007.</p>
+    </div>
+    <div>
+      <p><a href="https://huggingface.co/spaces/Andruxp/radar-gestorias" target="_blank" rel="noopener">Web de prueba</a><br>
+      <a href="https://github.com/Alejandrouxp/radar-gestorias" target="_blank" rel="noopener">Código abierto (GitHub)</a><br>
+      <a href="#planes">Planes y precios</a></p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
