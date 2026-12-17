@@ -1,0 +1,113 @@
+---
+title: Radar Gestorías
+emoji: 📡
+colorFrom: red
+colorTo: yellow
+sdk: gradio
+sdk_version: 6.33.1
+python_version: "3.11"
+app_file: app.py
+pinned: false
+license: mit
+short_description: Ayudas, licitaciones y plazos oficiales de España para agentes IA (MCP)
+tags:
+  - mcp
+  - mcp-server
+  - spain
+  - government-data
+  - grants
+  - public-procurement
+---
+
+# 📡 Radar Gestorías
+
+**Ayudas y subvenciones abiertas, licitaciones públicas en plazo, BOE diario y cálculo de plazos en días hábiles — para gestorías, despachos y consultoras, y para sus agentes de IA.**
+
+Servidor **MCP** + **API** + **web** sobre datos oficiales de España:
+
+| Fuente | Qué aporta |
+|---|---|
+| [BDNS / SNPSAP](https://www.infosubvenciones.es/bdnstrans/GE/es/index) | Convocatorias de ayudas y subvenciones (estatales, autonómicas y locales) |
+| [Plataforma de Contratación del Sector Público](https://contrataciondelestado.es) | Licitaciones en plazo de presentación de ofertas |
+| [BOE – datos abiertos](https://www.boe.es/datosabiertos/) | Sumario diario y calendario oficial de días inhábiles |
+
+## ¿Qué lo hace distinto?
+
+- **Radar por cliente**: dices "pyme de hostelería en Madrid" y devuelve las ayudas abiertas y licitaciones en plazo que le encajan, ordenadas por fecha de fin.
+- **Estado real del plazo**: muchas convocatorias no traen fecha de fin, solo un texto ("quince días hábiles desde la publicación del extracto"). El radar lo lee y **calcula la fecha estimada** con el calendario oficial.
+- **Calculadora de plazos (Ley 39/2015, art. 30)**: días hábiles, naturales, meses y años; festivos nacionales y autonómicos del calendario oficial publicado en el BOE; festivos locales opcionales.
+
+## Herramientas MCP
+
+| Herramienta | Para qué |
+|---|---|
+| `radar_de_cliente` | Ayudas + licitaciones para un perfil de cliente (tipo, comunidad, CNAE, CPV, palabras clave) |
+| `buscar_ayudas` | Buscar convocatorias en la BDNS con estado del plazo |
+| `ficha_ayuda` | Ficha completa de una convocatoria por código BDNS |
+| `buscar_licitaciones` | Licitaciones en plazo por texto, comunidad, CPV, tipo e importe |
+| `calcular_plazo` | Último día de un plazo administrativo |
+| `contar_dias_habiles` | Días hábiles entre dos fechas |
+| `boe_del_dia` | Sumario del BOE de un día, filtrable |
+| `buscar_en_boe` | Buscar en los sumarios del BOE de los últimos días |
+
+### Conectar desde Claude, Cursor, VS Code…
+
+Si está publicado en Hugging Face Spaces (sustituye `USUARIO`):
+
+```json
+{
+  "mcpServers": {
+    "radar-gestorias": {
+      "url": "https://USUARIO-radar-gestorias.hf.space/gradio_api/mcp/"
+    }
+  }
+}
+```
+
+Para clientes que solo admiten stdio:
+
+```json
+{
+  "mcpServers": {
+    "radar-gestorias": {
+      "command": "npx",
+      "args": ["mcp-remote", "https://USUARIO-radar-gestorias.hf.space/gradio_api/mcp/sse"]
+    }
+  }
+}
+```
+
+## Ejecutar en tu ordenador
+
+```bash
+pip install -r requirements.txt
+python app.py
+# Web: http://localhost:7860   ·   MCP: http://localhost:7860/gradio_api/mcp/
+```
+
+Pruebas: `pip install pytest && pytest`
+
+### Actualizar el calendario de días inhábiles
+
+Cada noviembre el BOE publica el calendario del año siguiente ("Resolución … de la Secretaría de Estado de Función Pública, por la que se establece a efectos de cómputo de plazos, el calendario de días inhábiles…"). Con su identificador:
+
+```bash
+python scripts/actualizar_inhabiles.py BOE-A-2026-23826
+```
+
+## Límites y avisos
+
+- Resultados **orientativos**: verifica siempre en la convocatoria, el pliego o la norma oficial.
+- Licitaciones: se indexan las publicadas/actualizadas en las últimas semanas del feed oficial de la PLACSP; el índice se completa en segundo plano unos minutos después de arrancar. Algunas comunidades tienen plataformas propias que se agregan con retraso.
+- Plazos: solo procedimiento administrativo (Ley 39/2015). No calcula plazos procesales/judiciales. Los festivos locales hay que indicarlos.
+- Uso responsable de las APIs públicas: el servidor usa caché y pocas peticiones simultáneas.
+
+## Licencia y fuentes
+
+Código: MIT. Datos: reutilización de información del sector público (Ley 37/2007). Fuentes: Base de Datos Nacional de Subvenciones — Ministerio de Hacienda ([aviso legal](https://www.infosubvenciones.es/bdnstrans/GE/es/avisolegal)); Plataforma de Contratación del Sector Público — Ministerio de Hacienda; Agencia Estatal Boletín Oficial del Estado ([aviso legal](https://www.boe.es/informacion/aviso_legal/index.php)). Este proyecto no está afiliado a ninguna administración pública.
+
+---
+
+## English
+
+**Radar Gestorías** is an MCP server (plus web UI and API) that gives AI agents access to official Spanish public data: open grants and subsidies (BDNS), public tenders open for bids (PLACSP), the daily BOE gazette, and an administrative deadline calculator (business days under Law 39/2015, using the official holiday calendar for each region). Built with Gradio (`mcp_server=True`); deployable as a Hugging Face Space. MIT license.

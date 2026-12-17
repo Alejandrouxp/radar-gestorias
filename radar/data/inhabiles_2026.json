@@ -1,0 +1,124 @@
+{
+  "anio": 2026,
+  "fuente": "https://www.boe.es/buscar/doc.php?id=BOE-A-2025-23702",
+  "boe_id": "BOE-A-2025-23702",
+  "descripcion": "Calendario de días inhábiles a efectos de cómputo de plazos (art. 30.7 Ley 39/2015). Además, todos los sábados y domingos son inhábiles.",
+  "nacional": [
+    "2026-01-01",
+    "2026-01-06",
+    "2026-04-03",
+    "2026-05-01",
+    "2026-10-12",
+    "2026-12-08",
+    "2026-12-25"
+  ],
+  "autonomicos": {
+    "andalucia": [
+      "2026-04-02",
+      "2026-11-02",
+      "2026-12-07"
+    ],
+    "aragon": [
+      "2026-04-02",
+      "2026-04-23",
+      "2026-11-02",
+      "2026-12-07"
+    ],
+    "asturias": [
+      "2026-04-02",
+      "2026-09-08",
+      "2026-11-02",
+      "2026-12-07"
+    ],
+    "baleares": [
+      "2026-03-02",
+      "2026-04-02",
+      "2026-04-06"
+    ],
+    "canarias": [
+      "2026-04-02",
+      "2026-11-02"
+    ],
+    "cantabria": [
+      "2026-04-02",
+      "2026-07-28",
+      "2026-09-15",
+      "2026-12-07"
+    ],
+    "castilla_la_mancha": [
+      "2026-04-02",
+      "2026-04-06",
+      "2026-06-04",
+      "2026-11-02"
+    ],
+    "castilla_y_leon": [
+      "2026-04-02",
+      "2026-04-23",
+      "2026-11-02",
+      "2026-12-07"
+    ],
+    "cataluna": [
+      "2026-04-06",
+      "2026-06-24",
+      "2026-09-11"
+    ],
+    "valencia": [
+      "2026-03-19",
+      "2026-04-06",
+      "2026-06-24",
+      "2026-10-09"
+    ],
+    "extremadura": [
+      "2026-04-02",
+      "2026-09-08",
+      "2026-11-02",
+      "2026-12-07"
+    ],
+    "galicia": [
+      "2026-03-19",
+      "2026-04-02",
+      "2026-06-24"
+    ],
+    "madrid": [
+      "2026-04-02",
+      "2026-11-02",
+      "2026-12-07"
+    ],
+    "murcia": [
+      "2026-03-19",
+      "2026-04-02",
+      "2026-06-09",
+      "2026-12-07"
+    ],
+    "navarra": [
+      "2026-03-19",
+      "2026-04-02",
+      "2026-04-06",
+      "2026-11-02"
+    ],
+    "pais_vasco": [
+      "2026-03-19",
+      "2026-04-02",
+      "2026-04-06"
+    ],
+    "la_rioja": [
+      "2026-04-02",
+      "2026-04-06",
+      "2026-06-09",
+      "2026-12-07"
+    ],
+    "ceuta": [
+      "2026-04-02",
+      "2026-05-27",
+      "2026-08-05",
+      "2026-09-02"
+    ],
+    "melilla": [
+      "2026-03-20",
+      "2026-04-02",
+      "2026-05-27",
+      "2026-12-07"
+    ]
+  },
+  "notas": "1. En la Comunidad Autónoma de Canarias, el Decreto 61/2025, de 28 de abril, por el que se determina el calendario de fiestas laborales de la Comunidad Autónoma de Canarias para el año 2026 (BOC de 5 de mayo de 2025) dispone que: «En las islas de El Hierro, Fuerteventura, Gran Canaria, La Gomera, La Palma, Lanzarote, La Graciosa y Tenerife, las fiestas laborales serán, además, las siguientes: en El Hierro: el 24 de septiembre, festividad de Nuestra Señora de los Reyes; en Fuerteventura: el 18 de septiembre, festividad de Nuestra Señora de la Peña; en Gran Canaria: el 8 de septiembre, festividad de Nuestra Señora del Pino; en La Gomera: el 5 de octubre, festividad de Nuestra Señora de Guadalupe; en La Palma: el 5 de agosto, festividad de Nuestra Señora de Las Nieves; en Lanzarote y La Graciosa: el 15 de septiembre, festividad de Nuestra Señora de los Volcanes; en Tenerife: el 2 de febrero, festividad de la Virgen de la Candelaria».|2. En la Comunidad Autónoma de Cataluña, la Orden EMT/66/2025, de 30 de abril, por la que se establece el calendario oficial de fiestas laborales en Cataluña para el año 2026 (DOGC de 6 de mayo de 2025) dispone que: «En el territorio de Arán, la fiesta del día 26 de diciembre (Sant Esteve) queda sustituida por la de 17 de junio (Fiesta de Arán), miércoles»."
+}
