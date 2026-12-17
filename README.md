@@ -52,13 +52,13 @@ Servidor **MCP** + **API** + **web** sobre datos oficiales de España:
 
 ### Conectar desde Claude, Cursor, VS Code…
 
-Si está publicado en Hugging Face Spaces (sustituye `USUARIO`):
+Versión pública en Hugging Face Spaces ([abrir la web](https://huggingface.co/spaces/Andruxp/radar-gestorias)):
 
 ```json
 {
   "mcpServers": {
     "radar-gestorias": {
-      "url": "https://USUARIO-radar-gestorias.hf.space/gradio_api/mcp/"
+      "url": "https://andruxp-radar-gestorias.hf.space/gradio_api/mcp/"
     }
   }
 }
@@ -71,7 +71,7 @@ Para clientes que solo admiten stdio:
   "mcpServers": {
     "radar-gestorias": {
       "command": "npx",
-      "args": ["mcp-remote", "https://USUARIO-radar-gestorias.hf.space/gradio_api/mcp/sse"]
+      "args": ["mcp-remote", "https://andruxp-radar-gestorias.hf.space/gradio_api/mcp/sse"]
     }
   }
 }
