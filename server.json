@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Alejandrouxp/radar-gestorias",
+  "title": "Radar Gestorías",
+  "description": "Spain official data for agents: open grants (BDNS), tenders (PLACSP), BOE and legal deadlines.",
+  "version": "0.1.0",
+  "websiteUrl": "https://huggingface.co/spaces/Andruxp/radar-gestorias",
+  "repository": {
+    "url": "https://github.com/Alejandrouxp/radar-gestorias",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://andruxp-radar-gestorias.hf.space/gradio_api/mcp/"
+    }
+  ]
+}
