@@ -104,6 +104,7 @@ Por defecto el servidor es libre. Quien lo despliegue puede activar un límite g
 | `RADAR_LIMITE_GRATIS` | Consultas al día por IP sin clave (0 = sin límite) |
 | `RADAR_CLAVES` (secreto) | Claves de pago: `clave1:pro,clave2:despacho` |
 | `RADAR_URL_PLANES` | Enlace a la página de planes que se muestra al llegar al límite |
+| `RADAR_ENLACE_PRO`, `RADAR_ENLACE_DESPACHO` | Enlaces de pago (Stripe) que se muestran en la web |
 
 Los clientes envían su clave en la cabecera `X-API-Key` (o `Authorization: Bearer …`):
 

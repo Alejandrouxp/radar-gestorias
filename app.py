@@ -184,6 +184,23 @@ def buscar_en_boe(texto: str, dias: float = 7, secciones: str = "", request: gr.
 
 # ------------------------------------------------------------------ interfaz
 
+def _texto_planes() -> str:
+    """Bloque de planes de pago, si están configurados (RADAR_ENLACE_PRO / RADAR_ENLACE_DESPACHO)."""
+    pro, despacho = os.environ.get("RADAR_ENLACE_PRO"), os.environ.get("RADAR_ENLACE_DESPACHO")
+    if not (pro or despacho):
+        return ""
+    limite = os.environ.get("RADAR_LIMITE_GRATIS", "0")
+    partes = ["\n\n## Planes\n"]
+    if limite and limite != "0":
+        partes.append(f"- **Gratis**: {limite} consultas al día, sin registro.\n")
+    if pro:
+        partes.append(f"- **Pro — 19 €/mes**: sin límite diario, 1 clave de acceso. [Suscribirme]({pro})\n")
+    if despacho:
+        partes.append(f"- **Despacho — 49 €/mes**: sin límite, hasta 5 claves. [Suscribirme]({despacho})\n")
+    partes.append("\nTras el pago recibirás tu clave por email. Envíala en la cabecera `X-API-Key`.")
+    return "".join(partes)
+
+
 def _iface(fn, inputs, titulo, ejemplos=None):
     return gr.Interface(fn=fn, inputs=inputs, outputs=gr.JSON(label="Resultado"), title=None,
                         description=None, examples=ejemplos, api_name=fn.__name__, flagging_mode="never",
@@ -240,6 +257,7 @@ with gr.Blocks(title="Radar Gestorías · ayudas, licitaciones y plazos") as dem
         "BOE diario y cálculo de plazos en días hábiles (Ley 39/2015) — **para personas y para agentes de IA (MCP)**.\n\n"
         "Fuentes oficiales: BDNS/SNPSAP, PLACSP y BOE (Ministerio de Hacienda y AEBOE). Resultados orientativos: "
         "verifica siempre en la fuente oficial."
+        + _texto_planes()
     )
     gr.TabbedInterface(pestanas, nombres)
 
