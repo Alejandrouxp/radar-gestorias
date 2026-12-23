@@ -1,0 +1,45 @@
+# Descarga las licitaciones oficiales y las deja como artefacto "licitaciones" para el trabajo que la llame.
+# La web oficial a veces no responde a algunas máquinas de GitHub: cada intento usa una máquina distinta.
+name: Cargar licitaciones
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  intento1:
+    runs-on: ubuntu-latest
+    outputs:
+      ok: ${{ steps.cargar.outcome == 'success' }}
+    steps: &pasos
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install "httpx>=0.27" tzdata
+      - id: cargar
+        continue-on-error: true
+        timeout-minutes: 60
+        run: python -u -m radar.placsp licitaciones.json.gz
+      - if: steps.cargar.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: licitaciones
+          path: licitaciones.json.gz
+          retention-days: 3
+
+  intento2:
+    needs: intento1
+    if: needs.intento1.outputs.ok != 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      ok: ${{ steps.cargar.outcome == 'success' }}
+    steps: *pasos
+
+  intento3:
+    needs: [intento1, intento2]
+    if: ${{ !cancelled() && needs.intento1.outputs.ok != 'true' && needs.intento2.outputs.ok != 'true' }}
+    runs-on: ubuntu-latest
+    steps: *pasos

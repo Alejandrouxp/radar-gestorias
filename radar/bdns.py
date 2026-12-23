@@ -6,8 +6,11 @@ Aviso legal de reutilización: https://www.infosubvenciones.es/bdnstrans/GE/es/a
 from __future__ import annotations
 
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
+
+import httpx
 
 from .comunidades import COMUNIDADES, clave_comunidad, comunidades_en_texto, nuts_de
 from .plazos import calcular_vencimiento
@@ -51,7 +54,16 @@ def _get(ruta: str, params: dict | None = None, ttl: float = 1800):
     if v is not None:
         return v
     p = {"vpd": "GE", **(params or {})}
-    r = http().get(f"{API}/{ruta}", params=p)
+    for espera in (1, 3, 8, 20, None):
+        try:
+            r = http().get(f"{API}/{ruta}", params=p)
+            # 429 = demasiadas peticiones; 5xx = fallo pasajero del servidor
+            if espera is None or (r.status_code != 429 and r.status_code < 500):
+                break
+        except httpx.TransportError:
+            if espera is None or espera > 3:  # sin conexión: no alargar la espera
+                raise
+        time.sleep(espera)
     r.raise_for_status()
     v = r.json()
     _cache.set(clave, v, ttl)
@@ -215,6 +227,20 @@ def _resumen(d: dict, comunidad: str | None) -> dict:
     }
 
 
+# Secciones de la CNAE-2025 (la que usa la BDNS) y sus divisiones de dos dígitos.
+_SECCIONES_CNAE = {
+    "A": (1, 3), "B": (5, 9), "C": (10, 33), "D": (35, 35), "E": (36, 39), "F": (41, 43), "G": (46, 47),
+    "H": (49, 53), "I": (55, 56), "J": (58, 60), "K": (61, 63), "L": (64, 66), "M": (68, 68), "N": (69, 75),
+    "O": (77, 82), "P": (84, 84), "Q": (85, 85), "R": (86, 88), "S": (90, 93), "T": (94, 96), "U": (97, 98),
+    "V": (99, 99),
+}
+
+
+def _seccion_cnae(division: str) -> str | None:
+    n = int(division)
+    return next((s for s, (a, b) in _SECCIONES_CNAE.items() if a <= n <= b), None)
+
+
 def _encaja_sector(d: dict, cnae: str | None) -> bool:
     if not cnae:
         return True
@@ -222,7 +248,12 @@ def _encaja_sector(d: dict, cnae: str | None) -> bool:
     if not sectores:
         return True  # sin sector indicado = abierta a cualquier sector
     cnae = re.sub(r"\D", "", cnae)[:2]
-    return any(str(s.get("codigo") or "").startswith(cnae) for s in sectores)
+    if not cnae:
+        return True
+    # La convocatoria puede indicar la división ("56", "56.1") o la sección entera ("I" = hostelería)
+    seccion = _seccion_cnae(cnae)
+    codigos = [str(s.get("codigo") or "").strip().upper() for s in sectores]
+    return any(c == seccion or c.startswith(cnae) for c in codigos)
 
 
 def buscar_ayudas(
@@ -235,8 +266,13 @@ def buscar_ayudas(
     solo_abiertas: bool = True,
     max_resultados: int = 20,
     max_revisadas: int = 120,
+    incluir_instrumentales: bool = True,
+    solo_estatales: bool = False,
 ) -> dict:
-    """Busca convocatorias registradas en los últimos `dias_atras` días y calcula su plazo."""
+    """Busca convocatorias registradas en los últimos `dias_atras` días y calcula su plazo.
+
+    Sin comunidad se busca en todas, ayuntamientos incluidos; con `solo_estatales`, solo las de ámbito nacional.
+    """
     comunidad = clave_comunidad(comunidad)
     params: dict = {
         "fechaDesde": (hoy() - timedelta(days=int(dias_atras))).strftime("%d/%m/%Y"),
@@ -248,7 +284,7 @@ def buscar_ayudas(
     if texto and texto.strip():
         params["descripcion"] = texto.strip()
         params["descripcionTipoBusqueda"] = 1  # todas las palabras
-    if comunidad:
+    if comunidad or solo_estatales:
         params["regiones"] = ",".join(str(i) for i in _ids_regiones(comunidad))
     if beneficiario:
         b = normaliza(beneficiario).replace(" ", "_")
@@ -273,12 +309,15 @@ def buscar_ayudas(
         pagina += 1
     listado = listado[:max_revisadas]
 
-    with ThreadPoolExecutor(max_workers=4) as ex:
+    with ThreadPoolExecutor(max_workers=2) as ex:
         detalles = list(ex.map(lambda c: _safe_detalle(c["numeroConvocatoria"]), listado))
 
     resultados = []
     for d in detalles:
         if not d or not _encaja_sector(d, cnae):
+            continue
+        # Concesiones directas "instrumentales": ayudas ya asignadas o rebajas fiscales, no se solicitan
+        if not incluir_instrumentales and "instrumental" in normaliza(d.get("tipoConvocatoria")):
             continue
         res = _resumen(d, comunidad)
         if solo_abiertas and res["plazo"]["estado"] not in ("abierta", "proxima"):
@@ -290,6 +329,7 @@ def buscar_ayudas(
     return {
         "total_registradas_en_periodo": total,
         "revisadas": len(listado),
+        "fichas_no_leidas": sum(1 for d in detalles if not d),
         "encontradas": len(resultados),
         "resultados": resultados[: int(max_resultados)],
         "filtros": {"texto": texto, "comunidad": comunidad, "beneficiario": beneficiario,
