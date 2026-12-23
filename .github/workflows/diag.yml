@@ -1,0 +1,24 @@
+name: Diagnóstico temporal
+on:
+  push:
+    branches: [claude/project-thread-5djbiy]
+permissions:
+  contents: read
+jobs:
+  d:
+    strategy:
+      fail-fast: false
+      matrix:
+        h: [contrataciondelestado.es, contrataciondelsectorpublico.gob.es]
+        n: [1, 2]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - run: |
+          curl -s https://api.ipify.org; echo
+          B=https://${{ matrix.h }}/sindicacion/sindicacion_643/licitacionesPerfilesContratanteCompleto3
+          if [ ${{ matrix.n }} = 1 ]; then M=202612; else M=202611; fi
+          curl -sSL -D - -o /dev/null -r 0-99 --max-time 60 ${B}_$M.zip | head -20 || true
+          curl -sSL --max-time 600 -o z.zip -w "%{http_code} conn=%{time_connect} total=%{time_total} size=%{size_download} v=%{speed_download}\n" ${B}_$M.zip || true
+          ls -la z.zip; unzip -l z.zip | tail -4 || true; unzip -l z.zip | head -12 || true
+          unzip -p z.zip | grep -c '<entry>' || true
