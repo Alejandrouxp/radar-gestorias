@@ -119,7 +119,7 @@ def test_no_envia_si_la_bdns_falla(fuentes, monkeypatch):
 def test_licitaciones_atrasadas_cuentan_como_no_disponibles(tmp_path, monkeypatch):
     for dias, vale in ((1, True), (10, False)):
         indice = placsp._Indice()
-        indice.desde = indice.hasta = indice.publicado = dia(-dias) + "T10:00"
+        indice.comprobado = dia(-dias)
         indice.exportar(tmp_path / "i.gz")
         monkeypatch.setattr(placsp, "INDICE", placsp._Indice())
         if vale:

@@ -140,13 +140,13 @@ Cada lunes, `.github/workflows/aviso-semanal.yml` busca lo nuevo y lo que cierra
 - `palabras` filtra las ayudas por título. Las licitaciones solo se incluyen si hay `cpv` o `palabras_licitaciones`.
 - Usa nombres genéricos de perfil, no datos personales de los clientes.
 - Probar: *Actions → Aviso semanal → Run workflow*. Deja elegir entre no enviar nada, enviarte un ejemplo solo a ti (basta con `SMTP_USUARIO` y `SMTP_CLAVE`) o enviar a todos. En tu ordenador: `python -m radar.avisos --demo --html salida/`.
-- Si la web de licitaciones no responde tras tres intentos en máquinas distintas, el email sale con las ayudas y avisa de que faltan las licitaciones.
+- Las licitaciones salen del índice que `.github/workflows/licitaciones.yml` actualiza cada madrugada en la rama `datos`. Si lleva más de dos días sin poder actualizarse, el email sale con las ayudas y avisa de que faltan las licitaciones.
 - GitHub pausa las tareas programadas de un repositorio público tras 60 días sin actividad: si llega ese aviso, reactívala en *Actions*.
 
 ## Límites y avisos
 
 - Resultados **orientativos**: verifica siempre en la convocatoria, el pliego o la norma oficial.
-- Licitaciones: se indexan las publicadas o actualizadas este mes y el anterior en el feed oficial de la PLACSP. El índice tarda una media hora en completarse después de arrancar, y la fuente a veces publica con varios días de retraso. Algunas comunidades tienen plataformas propias que se agregan con retraso.
+- Licitaciones: se indexan las publicadas o actualizadas este mes y el anterior en el feed oficial de la PLACSP. El índice se actualiza cada madrugada en la rama `datos`, y la fuente a veces publica con varios días de retraso. Algunas comunidades tienen plataformas propias que se agregan con retraso.
 - Plazos: solo procedimiento administrativo (Ley 39/2015). No calcula plazos procesales/judiciales. Los festivos locales hay que indicarlos.
 - Uso responsable de las APIs públicas: el servidor usa caché y pocas peticiones simultáneas.
 

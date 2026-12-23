@@ -3,7 +3,7 @@ name: Prueba con datos reales
 
 on:
   pull_request:
-    paths: ["radar/**", ".github/workflows/licitaciones.yml", ".github/workflows/prueba-real.yml"]
+    paths: ["radar/**", ".github/workflows/prueba-real.yml"]
 
 permissions:
   contents: read
@@ -13,12 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  licitaciones:
-    uses: ./.github/workflows/licitaciones.yml
-
   ejemplo:
-    needs: licitaciones
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -27,8 +22,4 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install "httpx>=0.27" tzdata
-      - uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: licitaciones
-      - run: python -u -m radar.avisos --demo --licitaciones licitaciones.json.gz
+      - run: python -u -m radar.avisos --demo

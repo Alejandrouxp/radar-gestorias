@@ -51,7 +51,6 @@ MAX_ABIERTAS = 5
 OTRAS = "Ayudas nuevas de otros sectores, por si alguna encaja"
 ABIERTAS = "Ayudas de su sector que siguen abiertas"
 NO_SON_NOVEDAD = (OTRAS, ABIERTAS)   # no cuentan en el total ni en el asunto
-MAX_RETRASO_LICITACIONES = 4   # días; con datos más viejos el email dice que faltan
 LIMITE_CLIENTES = {"pro": 5, "despacho": 25}
 
 DEMO = [{"email": "demo@example.com", "plan": "pro", "clientes": [
@@ -102,14 +101,12 @@ def leer_suscriptores(texto: str) -> list[dict]:
 # ---------------------------------------------------------------- búsqueda
 
 def cargar_licitaciones(fichero: str | None = None) -> None:
-    """Usa el índice ya preparado (`python -m radar.placsp fichero`) o, sin él, lo descarga."""
+    """Usa el índice que se publica cada madrugada o uno hecho con `python -m radar.placsp fichero`."""
     if fichero:
         placsp.INDICE.importar(fichero)
     else:
-        placsp.INDICE.cargar_meses()
-        placsp.INDICE.completar()
-    limite = (hoy() - timedelta(days=MAX_RETRASO_LICITACIONES)).isoformat()
-    if (placsp.INDICE.publicado or "") < limite:
+        placsp.INDICE.importar_publicado()
+    if not placsp.INDICE.al_dia():
         raise FuenteNoDisponible("licitaciones atrasadas")
 
 
@@ -321,7 +318,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--enviar", action="store_true", help="envía los emails (sin esto solo es una prueba)")
     ap.add_argument("--demo", action="store_true", help="usa un suscriptor inventado; nunca envía")
     ap.add_argument("--html", metavar="CARPETA", help="guarda cada email como HTML")
-    ap.add_argument("--licitaciones", metavar="FICHERO", help="índice preparado con python -m radar.placsp")
+    ap.add_argument("--licitaciones", metavar="FICHERO", help="índice hecho con python -m radar.placsp, en vez del publicado")
     ap.add_argument("--a-mi", action="store_true", help="envía el ejemplo de --demo solo a SMTP_USUARIO, para probar el correo")
     a = ap.parse_args(argv)
     if a.enviar and (a.demo or a.a_mi):
