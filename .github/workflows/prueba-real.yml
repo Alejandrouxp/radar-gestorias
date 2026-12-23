@@ -1,0 +1,34 @@
+# Aviso de ejemplo con datos oficiales reales, cuando cambia el código que los lee. No envía emails.
+name: Prueba con datos reales
+
+on:
+  pull_request:
+    paths: ["radar/**", ".github/workflows/licitaciones.yml", ".github/workflows/prueba-real.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prueba-real-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  licitaciones:
+    uses: ./.github/workflows/licitaciones.yml
+
+  ejemplo:
+    needs: licitaciones
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install "httpx>=0.27" tzdata
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: licitaciones
+      - run: python -u -m radar.avisos --demo --licitaciones licitaciones.json.gz

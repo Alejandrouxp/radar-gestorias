@@ -267,8 +267,12 @@ def buscar_ayudas(
     max_resultados: int = 20,
     max_revisadas: int = 120,
     incluir_instrumentales: bool = True,
+    solo_estatales: bool = False,
 ) -> dict:
-    """Busca convocatorias registradas en los últimos `dias_atras` días y calcula su plazo."""
+    """Busca convocatorias registradas en los últimos `dias_atras` días y calcula su plazo.
+
+    Sin comunidad se busca en todas, ayuntamientos incluidos; con `solo_estatales`, solo las de ámbito nacional.
+    """
     comunidad = clave_comunidad(comunidad)
     params: dict = {
         "fechaDesde": (hoy() - timedelta(days=int(dias_atras))).strftime("%d/%m/%Y"),
@@ -280,7 +284,7 @@ def buscar_ayudas(
     if texto and texto.strip():
         params["descripcion"] = texto.strip()
         params["descripcionTipoBusqueda"] = 1  # todas las palabras
-    if comunidad:
+    if comunidad or solo_estatales:
         params["regiones"] = ",".join(str(i) for i in _ids_regiones(comunidad))
     if beneficiario:
         b = normaliza(beneficiario).replace(" ", "_")

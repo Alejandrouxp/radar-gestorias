@@ -1,4 +1,4 @@
-# Pruebas automáticas en cada propuesta de cambio, incluida una con datos oficiales reales. No envía emails.
+# Pruebas automáticas en cada propuesta de cambio. No envían emails.
 name: Pruebas
 
 on:
@@ -10,7 +10,7 @@ permissions:
 jobs:
   pruebas:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,5 +18,3 @@ jobs:
           python-version: "3.11"
       - run: pip install "httpx>=0.27" tzdata pytest
       - run: pytest -q
-      - name: Aviso de ejemplo con datos reales
-        run: python -u -m radar.avisos --demo

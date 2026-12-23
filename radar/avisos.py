@@ -4,6 +4,7 @@ Uso:
     python -m radar.avisos                 # prueba: no envía nada, solo resume lo que enviaría
     python -m radar.avisos --html salida/  # prueba: además guarda cada email como HTML
     python -m radar.avisos --demo          # prueba con un suscriptor inventado y datos reales
+    python -m radar.avisos --a-mi          # envía ese ejemplo solo a SMTP_USUARIO, para probar el correo
     python -m radar.avisos --enviar        # envía los emails
 
 Variables de entorno (en GitHub: Settings → Secrets and variables → Actions):
@@ -20,10 +21,12 @@ import argparse
 import json
 import os
 import smtplib
+import ssl
 import sys
 import time
 from datetime import date, timedelta
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
@@ -44,8 +47,11 @@ class FuenteNoDisponible(RuntimeError):
 DIAS_NUEVO = 7
 DIAS_VENCE = 10          # días naturales para "cierran pronto"
 MAX_POR_BLOQUE = 10
+MAX_ABIERTAS = 5
 OTRAS = "Ayudas nuevas de otros sectores, por si alguna encaja"
-PAGINAS_PLACSP = 25      # ≈ 2 días por página; cada una pesa ~9 MB y tarda ~40 s
+ABIERTAS = "Ayudas de su sector que siguen abiertas"
+NO_SON_NOVEDAD = (OTRAS, ABIERTAS)   # no cuentan en el total ni en el asunto
+MAX_RETRASO_LICITACIONES = 4   # días; con datos más viejos el email dice que faltan
 LIMITE_CLIENTES = {"pro": 5, "despacho": 25}
 
 DEMO = [{"email": "demo@example.com", "plan": "pro", "clientes": [
@@ -95,22 +101,16 @@ def leer_suscriptores(texto: str) -> list[dict]:
 
 # ---------------------------------------------------------------- búsqueda
 
-def cargar_licitaciones(paginas: int, intentos: int = 5, espera: float = 30) -> None:
-    """Lee el feed de la PLACSP página a página, reintentando cada una si falla."""
-    url = placsp.FEED
-    for _ in range(paginas):
-        for n in range(1, intentos + 1):
-            try:
-                entradas, siguiente = placsp.INDICE._pagina(url)
-                break
-            except Exception:  # noqa: BLE001
-                if n == intentos:
-                    raise
-                time.sleep(espera * n)
-        placsp.INDICE._guardar(entradas)
-        if not siguiente:
-            break
-        url = siguiente
+def cargar_licitaciones(fichero: str | None = None) -> None:
+    """Usa el índice ya preparado (`python -m radar.placsp fichero`) o, sin él, lo descarga."""
+    if fichero:
+        placsp.INDICE.importar(fichero)
+    else:
+        placsp.INDICE.cargar_meses()
+        placsp.INDICE.completar()
+    limite = (hoy() - timedelta(days=MAX_RETRASO_LICITACIONES)).isoformat()
+    if (placsp.INDICE.publicado or "") < limite:
+        raise FuenteNoDisponible("licitaciones atrasadas")
 
 
 def _habiles(fin: str | None, ccaa: str | None) -> int | None:
@@ -141,17 +141,17 @@ def _es_del_sector(a: dict, cnae: str | None) -> bool:
     return bdns._encaja_sector({"sectores": [{"codigo": s.split()[0]} for s in a.get("sectores") or [] if s.split()]}, cnae)
 
 
-def _ayudas(c: dict, ccaa: str | None) -> tuple[list[dict], list[dict], list[dict]]:
-    """Devuelve (nuevas de su sector, que cierran pronto de su sector, nuevas de otros sectores).
+def _ayudas(c: dict, ccaa: str | None) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+    """Devuelve (nuevas de su sector, que cierran pronto, que siguen abiertas, nuevas de otros sectores).
 
     Las de otros sectores se enseñan aparte porque la BDNS a veces clasifica la ayuda por su finalidad
     (ej. contratación → "educación") y no por quién puede pedirla.
     """
     comun = dict(texto=c.get("palabras", ""), comunidad=ccaa, beneficiario=TIPOS_CLIENTE[c["tipo"]],
                  solo_abiertas=False, max_resultados=1000,
-                 incluir_instrumentales=False)
-    recientes = _buscar_ayudas(dias_atras=DIAS_NUEVO, max_revisadas=600, **comun)
-    anteriores = _buscar_ayudas(dias_atras=90, max_revisadas=400, **comun)
+                 incluir_instrumentales=False, solo_estatales=not ccaa)
+    recientes = _buscar_ayudas(dias_atras=DIAS_NUEVO, max_revisadas=1000, **comun)
+    anteriores = _buscar_ayudas(dias_atras=90, max_revisadas=1500, **comun)
 
     def item(a):
         p = a["plazo"]
@@ -164,10 +164,11 @@ def _ayudas(c: dict, ccaa: str | None) -> tuple[list[dict], list[dict], list[dic
     limite = (hoy() + timedelta(days=DIAS_VENCE)).isoformat()
     propias = [a for a in nuevas if _es_del_sector(a, c.get("cnae"))]
     otras = [a for a in nuevas if not _es_del_sector(a, c.get("cnae"))]
-    vencen = [a for a in anteriores["resultados"] if a["plazo"]["estado"] == "abierta"
-              and _es_del_sector(a, c.get("cnae"))
-              and a["codigo_bdns"] not in vistas and a["plazo"]["fin"] <= limite]
-    return [item(a) for a in propias], [item(a) for a in vencen], [item(a) for a in otras]
+    abiertas = [a for a in anteriores["resultados"] if a["plazo"]["estado"] == "abierta"
+                and _es_del_sector(a, c.get("cnae")) and a["codigo_bdns"] not in vistas]
+    vencen = [a for a in abiertas if a["plazo"]["fin"] <= limite]
+    siguen = [a for a in abiertas if a["plazo"]["fin"] > limite]
+    return tuple([item(a) for a in grupo] for grupo in (propias, vencen, siguen, otras))
 
 
 def _licitaciones(c: dict, ccaa: str | None) -> tuple[list[dict], list[dict]]:
@@ -180,7 +181,8 @@ def _licitaciones(c: dict, ccaa: str | None) -> tuple[list[dict], list[dict]]:
         it = {"titulo": x["titulo"], "organo": x["organo"], "fin": x["fin_presentacion"], "estimado": False,
               "inicio": None, "texto_plazo": None, "habiles": _habiles(x["fin_presentacion"], ccaa),
               "importe": x["importe_sin_iva_eur"], "enlace": x["enlace"]}
-        if (x["actualizado"] or "")[:10] >= desde:
+        # Por fecha de publicación, no de actualización: si la fuente se atrasa, no se pierde nada
+        if (x["publicado"] or "")[:10] >= desde:
             nuevas.append(it)
         elif x["fin_presentacion"] <= limite:
             vencen.append(it)
@@ -192,7 +194,7 @@ def preparar(suscriptor: dict, placsp_ok: bool = True) -> dict:
     clientes = []
     for c in suscriptor["clientes"]:
         ccaa = clave_comunidad(c.get("comunidad"))
-        ay_n, ay_v, ay_o = _ayudas(c, ccaa)
+        ay_n, ay_v, ay_s, ay_o = _ayudas(c, ccaa)
         # Sin CPV ni palabras saldrían todas las licitaciones de la comunidad: no aporta nada.
         pide_lic = bool(c.get("cpv") or c.get("palabras_licitaciones"))
         li_n, li_v = _licitaciones(c, ccaa) if pide_lic and placsp_ok else ([], [])
@@ -201,10 +203,10 @@ def preparar(suscriptor: dict, placsp_ok: bool = True) -> dict:
             "comunidad": COMUNIDADES[ccaa][0] if ccaa else "Toda España",
             "bloques": [("Ayudas nuevas", ay_n), ("Ayudas que cierran pronto", ay_v),
                         ("Licitaciones nuevas o actualizadas", li_n), ("Licitaciones que cierran pronto", li_v),
-                        (OTRAS, ay_o)],
+                        (ABIERTAS, ay_s), (OTRAS, ay_o)],
             "faltan_licitaciones": pide_lic and not placsp_ok,
         })
-    return {"clientes": clientes, "total": sum(len(b) for c in clientes for t, b in c["bloques"] if t != OTRAS)}
+    return {"clientes": clientes, "total": sum(len(b) for c in clientes for t, b in c["bloques"] if t not in NO_SON_NOVEDAD)}
 
 
 # ---------------------------------------------------------------- email
@@ -240,6 +242,7 @@ def asunto(datos: dict) -> str:
 PIE = ("Resultados orientativos: comprueba siempre la convocatoria o el pliego antes de presentar nada. "
        "Fuentes: BDNS y Plataforma de Contratación del Sector Público (Ministerio de Hacienda) y BOE. "
        "Servicio no afiliado a ninguna administración pública.")
+SIN_NOVEDADES = "Sin novedades de su sector esta semana."
 SIN_LIC = "Esta semana no hemos podido consultar las licitaciones. Revísalas en contrataciondelestado.es."
 
 
@@ -249,20 +252,21 @@ def a_html(datos: dict, contacto: str) -> str:
     for c in datos["clientes"]:
         h.append(f'<h2 style="font-size:18px;border-top:2px solid #ddd;padding-top:16px;margin-top:28px">'
                  f'{escape(c["nombre"])} <span style="color:#666;font-weight:normal">· {escape(c["comunidad"])}</span></h2>')
+        if c["faltan_licitaciones"]:
+            h.append(f'<p style="color:#a33">{SIN_LIC}</p>')
+        elif not any(b for t_, b in c["bloques"] if t_ not in NO_SON_NOVEDAD):
+            h.append(f'<p>{SIN_NOVEDADES}</p>')
         for titulo, items in c["bloques"]:
             if not items:
                 continue
+            tope = MAX_ABIERTAS if titulo == ABIERTAS else MAX_POR_BLOQUE
             h.append(f'<h3 style="font-size:15px;margin-bottom:6px">{titulo} ({len(items)})</h3>')
-            for x in items[:MAX_POR_BLOQUE]:
+            for x in items[:tope]:
                 h.append(f'<p style="margin:0 0 14px"><a href="{escape(x["enlace"] or "", quote=True)}" '
                          f'style="color:#0b57d0;font-weight:bold">{escape(x["titulo"])}</a><br>'
                          f'{escape(_plazo(x))}<br><span style="color:#666;font-size:13px">{escape(x["organo"] or "")}</span></p>')
-            if len(items) > MAX_POR_BLOQUE:
-                h.append(f'<p style="color:#666">Y {len(items) - MAX_POR_BLOQUE} más: búscalas en la web del Radar.</p>')
-        if c["faltan_licitaciones"]:
-            h.append(f'<p style="color:#a33">{SIN_LIC}</p>')
-        elif not any(b for t_, b in c["bloques"] if t_ != OTRAS):
-            h.append('<p>Sin novedades de su sector esta semana.</p>')
+            if len(items) > tope:
+                h.append(f'<p style="color:#666">Y {len(items) - tope} más: búscalas en la web del Radar.</p>')
     baja = f"mailto:{contacto}?subject=" + quote("Baja del aviso semanal")
     h.append(f'<p style="color:#666;font-size:12px;border-top:1px solid #ddd;padding-top:12px;margin-top:28px">{PIE}<br>'
              f'¿No quieres recibirlo? <a href="{escape(baja, quote=True)}">Darme de baja</a>.</p></div>')
@@ -273,18 +277,19 @@ def a_texto(datos: dict, contacto: str) -> str:
     t = ["Tu radar de la semana", ""]
     for c in datos["clientes"]:
         t += [f"== {c['nombre']} · {c['comunidad']} ==", ""]
-        for titulo, items in c["bloques"]:
-            if items:
-                t.append(f"{titulo} ({len(items)})")
-                for x in items[:MAX_POR_BLOQUE]:
-                    t += [f"- {x['titulo']}", f"  {_plazo(x)}", f"  {x['enlace']}"]
-                if len(items) > MAX_POR_BLOQUE:
-                    t.append(f"  Y {len(items) - MAX_POR_BLOQUE} más: búscalas en la web del Radar.")
-                t.append("")
         if c["faltan_licitaciones"]:
             t += [SIN_LIC, ""]
-        elif not any(b for t_, b in c["bloques"] if t_ != OTRAS):
-            t += ["Sin novedades de su sector esta semana.", ""]
+        elif not any(b for t_, b in c["bloques"] if t_ not in NO_SON_NOVEDAD):
+            t += [SIN_NOVEDADES, ""]
+        for titulo, items in c["bloques"]:
+            tope = MAX_ABIERTAS if titulo == ABIERTAS else MAX_POR_BLOQUE
+            if items:
+                t.append(f"{titulo} ({len(items)})")
+                for x in items[:tope]:
+                    t += [f"- {x['titulo']}", f"  {_plazo(x)}", f"  {x['enlace']}"]
+                if len(items) > tope:
+                    t.append(f"  Y {len(items) - tope} más: búscalas en la web del Radar.")
+                t.append("")
     return "\n".join(t + [PIE, f"Para darte de baja, escribe a {contacto} con el asunto «Baja del aviso semanal»."])
 
 
@@ -293,6 +298,7 @@ def crear_email(para: str, datos: dict, remitente: str) -> EmailMessage:
     m["Subject"], m["To"] = asunto(datos), para
     m["From"] = f"Radar Gestorías <{remitente}>"
     m["List-Unsubscribe"] = f"<mailto:{remitente}?subject={quote('Baja del aviso semanal')}>"
+    m["Date"], m["Message-ID"] = formatdate(localtime=False), make_msgid(domain=remitente.split("@")[-1])
     m.set_content(a_texto(datos, remitente))
     m.add_alternative(a_html(datos, remitente), subtype="html")
     return m
@@ -300,7 +306,10 @@ def crear_email(para: str, datos: dict, remitente: str) -> EmailMessage:
 
 def enviar(m: EmailMessage, usuario: str, clave: str) -> None:
     servidor = os.environ.get("SMTP_SERVIDOR") or "smtp.gmail.com"
-    with smtplib.SMTP_SSL(servidor, int(os.environ.get("SMTP_PUERTO") or 465), timeout=60) as s:
+    if servidor == "smtp.gmail.com":
+        clave = "".join(clave.split())   # Google la enseña en grupos de cuatro letras separados por espacios
+    with smtplib.SMTP_SSL(servidor, int(os.environ.get("SMTP_PUERTO") or 465), timeout=60,
+                          context=ssl.create_default_context()) as s:
         s.login(usuario, clave)
         s.send_message(m)
 
@@ -312,12 +321,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--enviar", action="store_true", help="envía los emails (sin esto solo es una prueba)")
     ap.add_argument("--demo", action="store_true", help="usa un suscriptor inventado; nunca envía")
     ap.add_argument("--html", metavar="CARPETA", help="guarda cada email como HTML")
+    ap.add_argument("--licitaciones", metavar="FICHERO", help="índice preparado con python -m radar.placsp")
+    ap.add_argument("--a-mi", action="store_true", help="envía el ejemplo de --demo solo a SMTP_USUARIO, para probar el correo")
     a = ap.parse_args(argv)
-    if a.demo and a.enviar:
-        ap.error("--demo no se puede combinar con --enviar")
+    if a.enviar and (a.demo or a.a_mi):
+        ap.error("--enviar no se puede combinar con --demo ni --a-mi")
 
     try:
-        suscriptores = DEMO if a.demo else leer_suscriptores(os.environ.get("RADAR_SUSCRIPTORES", ""))
+        suscriptores = DEMO if a.demo or a.a_mi else leer_suscriptores(os.environ.get("RADAR_SUSCRIPTORES", ""))
     except ValueError as e:
         print(f"ERROR: {e}")
         return 1
@@ -325,14 +336,17 @@ def main(argv: list[str] | None = None) -> int:
         print("No hay suscriptores activos: nada que enviar.")
         return 0
     usuario, clave = os.environ.get("SMTP_USUARIO", ""), os.environ.get("SMTP_CLAVE", "")
-    if a.enviar and not (usuario and clave):
+    if (a.enviar or a.a_mi) and not (usuario and clave):
         print("ERROR: faltan SMTP_USUARIO o SMTP_CLAVE.")
         return 1
+
+    if a.a_mi:
+        suscriptores = [{**DEMO[0], "email": usuario}]
 
     placsp_ok = True
     if any(c.get("cpv") or c.get("palabras_licitaciones") for s in suscriptores for c in s["clientes"]):
         try:
-            cargar_licitaciones(2 if a.demo else PAGINAS_PLACSP)
+            cargar_licitaciones(a.licitaciones)
             print("Licitaciones:", placsp.INDICE.cobertura())
         except Exception as e:  # noqa: BLE001
             placsp_ok = False
@@ -349,12 +363,16 @@ def main(argv: list[str] | None = None) -> int:
                     '<!doctype html><meta charset="utf-8">' + a_html(datos, usuario or "contacto@example.com"), encoding="utf-8")
             if a.demo:
                 print(a_texto(datos, "contacto@example.com"))
-            if a.enviar:
+            if a.enviar or a.a_mi:
                 enviar(m, usuario, clave)
-            print(f"Suscriptor {i}: {datos['total']} resultados, {'enviado' if a.enviar else 'prueba, no enviado'}.")
+            print(f"Suscriptor {i}: {datos['total']} resultados, "
+                  f"{'enviado' if a.enviar or a.a_mi else 'prueba, no enviado'}.")
         except Exception as e:  # noqa: BLE001  — un fallo no debe dejar sin aviso a los demás
             fallos += 1
-            detalle = str(e) if isinstance(e, FuenteNoDisponible) else type(e).__name__
+            if isinstance(e, smtplib.SMTPAuthenticationError):
+                detalle = "el correo rechaza SMTP_USUARIO o SMTP_CLAVE"
+            else:
+                detalle = str(e) if isinstance(e, FuenteNoDisponible) else type(e).__name__
             print(f"Suscriptor {i}: ERROR, no enviado ({detalle}).")
     return 1 if fallos or not placsp_ok else 0
 

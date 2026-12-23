@@ -1,0 +1,101 @@
+import zipfile
+from datetime import timedelta
+
+import httpx
+import pytest
+
+from radar import placsp
+from radar.util import hoy
+
+CABECERA = '<feed xmlns="{a}" xmlns:cbc="{cbc}" xmlns:cac="{cac}" xmlns:ext="{ext}" xmlns:cbcext="{cbcext}">'.format(**placsp.NS)
+
+
+def dia(n):
+    return (hoy() + timedelta(days=n)).isoformat()
+
+
+def entrada(id_, estado, fin, actualizado):
+    return f"""<entry><id>{id_}</id><link href="https://l/{id_}"/><title>Título {id_}</title><updated>{actualizado}</updated>
+    <ext:ContractFolderStatus><cbcext:ContractFolderStatusCode>{estado}</cbcext:ContractFolderStatusCode>
+    <cac:TenderingProcess><cac:TenderSubmissionDeadlinePeriod><cbc:EndDate>{fin}</cbc:EndDate>
+    </cac:TenderSubmissionDeadlinePeriod></cac:TenderingProcess></ext:ContractFolderStatus></entry>"""
+
+
+def pagina(entradas, siguiente=None):
+    enlace = f'<link href="{siguiente}" rel="next"/>' if siguiente else ""
+    return f"{CABECERA}{enlace}<updated>{dia(0)}T20:00</updated>{''.join(entradas)}</feed>"
+
+
+def escribir_zip(destino, *paginas):
+    with zipfile.ZipFile(destino, "w") as z:
+        for i, entradas in enumerate(paginas):
+            z.writestr(f"p{i}.atom", pagina(entradas))
+
+
+@pytest.fixture
+def indice():
+    return placsp._Indice()
+
+
+def test_carga_dos_meses_y_se_queda_con_la_ultima_version(indice, monkeypatch, tmp_path):
+    pedidos = []
+
+    def descargar(mes, destino):
+        pedidos.append(mes)
+        if len(pedidos) == 1:
+            escribir_zip(destino, [entrada("A", "PUB", dia(9), dia(-40)), entrada("B", "PUB", dia(9), dia(-40))])
+        else:   # dentro del mes, el orden de las páginas no está garantizado
+            escribir_zip(destino, [entrada("B", "ANUL", dia(9), dia(-1)), entrada("C", "PUB", dia(5), dia(-2))],
+                         [entrada("B", "PUB", dia(9), dia(-3)), entrada("D", "PUB", dia(-1), dia(-5))])
+        return True
+    monkeypatch.setattr(placsp, "descargar_mes", descargar)
+    indice.cargar_meses()
+    assert sorted(indice.datos) == ["A", "C"]          # B se anuló y D ya cerró
+    assert (indice.desde, indice.hasta) == (dia(-40), dia(-1))
+    assert pedidos[1] == hoy().replace(day=1) and pedidos[0].day == 1 and pedidos[0] < pedidos[1]
+
+    indice.exportar(tmp_path / "i.json.gz")
+    copia = placsp._Indice()
+    copia.importar(tmp_path / "i.json.gz")
+    assert copia.datos["A"]["publicado"] == copia.publicado == dia(0) + "T20:00"
+    assert copia.datos == indice.datos and copia.hasta == indice.hasta
+
+
+def test_descarga_reintenta_y_rechaza_ficheros_cortados(monkeypatch, tmp_path):
+    escribir_zip(tmp_path / "bueno.zip", [entrada("A", "PUB", dia(9), dia(-1))])
+    bueno = (tmp_path / "bueno.zip").read_bytes()
+    respuestas = iter([(503, b""), (200, bueno[:50]), (200, bueno)])
+
+    def responder(peticion):
+        estado, cuerpo = next(respuestas)
+        return httpx.Response(estado, content=cuerpo)
+    monkeypatch.setattr(placsp, "http", lambda: httpx.Client(transport=httpx.MockTransport(responder)))
+    monkeypatch.setattr(placsp.time, "sleep", lambda s: None)
+    assert placsp.descargar_mes(hoy(), tmp_path / "z.zip")
+    assert [d["id"] for d in placsp.leer_zip(tmp_path / "z.zip")] == ["A"]
+
+
+def test_mes_sin_publicar(monkeypatch, tmp_path):
+    monkeypatch.setattr(placsp, "http", lambda: httpx.Client(
+        transport=httpx.MockTransport(lambda p: httpx.Response(404))))
+    assert placsp.descargar_mes(hoy(), tmp_path / "z.zip") is False
+
+
+def test_completar_llega_hasta_lo_ya_leido_y_prueba_el_otro_servidor(indice, monkeypatch):
+    paginas = {placsp.FEED: pagina([entrada("N", "PUB", dia(9), dia(0))], placsp.SERVIDORES[0] + "/2"),
+               placsp.SERVIDORES[0] + "/2": pagina([entrada("A", "ANUL", dia(9), dia(-1))], placsp.SERVIDORES[0] + "/3"),
+               placsp.SERVIDORES[0] + "/3": pagina([entrada("V", "PUB", dia(9), dia(-6))], placsp.SERVIDORES[0] + "/4")}
+    pedidas = []
+
+    def responder(peticion):
+        url = str(peticion.url)
+        pedidas.append(url)
+        if url == placsp.SERVIDORES[0] + "/2":
+            raise httpx.ConnectTimeout("caído")
+        return httpx.Response(200, text=paginas[url.replace(placsp.SERVIDORES[1], placsp.SERVIDORES[0])])
+    monkeypatch.setattr(placsp, "http", lambda: httpx.Client(transport=httpx.MockTransport(responder)))
+    monkeypatch.setattr(placsp.time, "sleep", lambda s: None)
+    indice._sin_huecos = dia(-5)
+    indice.completar()
+    assert sorted(indice.datos) == ["A", "N", "V"] and indice._sin_huecos == dia(0)
+    assert placsp.SERVIDORES[1] + "/2" in pedidas and not any(u.endswith("/4") for u in pedidas)

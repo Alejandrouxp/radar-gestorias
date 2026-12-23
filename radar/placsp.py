@@ -1,20 +1,40 @@
 """Licitaciones públicas: Plataforma de Contratación del Sector Público (PLACSP).
 
-Se leen las últimas páginas del feed ATOM oficial de "licitaciones publicadas en los
-perfiles del contratante" (formato CODICE). Cada página tiene unos cientos de
-actualizaciones (≈ 1-2 días). Un hilo en segundo plano construye un índice en memoria.
+Se lee el feed oficial de "licitaciones publicadas en los perfiles del contratante"
+(formato CODICE), que se publica de dos maneras con los mismos datos:
+
+- Ficheros mensuales ZIP, regenerados cada madrugada: cubren todo el mes. Son la base del índice.
+- Páginas ATOM de ~9 MB con unos cientos de actualizaciones. En día laborable una página cubre
+  alrededor de UNA HORA, así que solo sirven para completar lo más reciente.
+
+Se publica por tandas, normalmente una cada noche, pero a veces tarda más de una semana (la del
+22/12/2026 traía desde el día 15). Por eso cada licitación lleva dos fechas: `actualizado` (cuándo
+cambió) y `publicado` (la tanda en la que salió). Para saber qué es nuevo hay que usar la segunda.
+
 Más información: https://www.hacienda.gob.es/es-ES/GobiernoAbierto/Datos%20Abiertos/Paginas/licitaciones_plataforma_contratacion.aspx
 """
 from __future__ import annotations
 
+import gzip
+import io
+import json
+import sys
+import tempfile
 import threading
+import time
 import xml.etree.ElementTree as ET
-from datetime import date
+import zipfile
+from datetime import date, timedelta
+from pathlib import Path
+
+import httpx
 
 from .comunidades import COMUNIDADES, clave_comunidad, comunidad_de_nuts, nuts_de
 from .util import contiene_palabras, hoy, http
 
-FEED = "https://contrataciondelestado.es/sindicacion/sindicacion_643/licitacionesPerfilesContratanteCompleto3.atom"
+SERVIDORES = ("https://contrataciondelestado.es", "https://contrataciondelsectorpublico.gob.es")  # mismos datos
+FEED = SERVIDORES[0] + "/sindicacion/sindicacion_643/licitacionesPerfilesContratanteCompleto3.atom"
+FEED_MES = FEED.removesuffix(".atom") + "_{:%Y%m}.zip"
 FUENTE = "Plataforma de Contratación del Sector Público (Ministerio de Hacienda)"
 
 NS = {
@@ -78,32 +98,149 @@ def _parse_entry(e) -> dict | None:
     }
 
 
+def _en_plazo(d: dict) -> bool:
+    return d["_estado"] == "PUB" and (d["fin_presentacion"] or "") >= hoy().isoformat()
+
+
+def _con_reintentos(url: str, leer, intentos: int = 4, espera: float = 20):
+    """Llama a leer(url), alternando los dos servidores oficiales. Un 404 no se reintenta."""
+    for n in range(1, intentos + 1):
+        try:
+            return leer(url.replace(SERVIDORES[0], SERVIDORES[(n - 1) % 2]))
+        except (httpx.HTTPError, OSError, ET.ParseError) as ex:
+            no_existe = isinstance(ex, httpx.HTTPStatusError) and ex.response.status_code == 404
+            if no_existe or n == intentos:
+                raise
+            time.sleep(espera * (n // 2))
+    raise AssertionError
+
+
+def descargar_mes(mes: date, destino: Path) -> bool:
+    """Baja el ZIP de un mes. False si no está publicado."""
+    def bajar(url):
+        with http().stream("GET", url) as r:
+            r.raise_for_status()
+            with destino.open("wb") as f:
+                for trozo in r.iter_bytes(1 << 20):
+                    f.write(trozo)
+        if not zipfile.is_zipfile(destino):  # descarga cortada o página de error
+            raise OSError("fichero mensual incompleto")
+    try:
+        _con_reintentos(FEED_MES.format(mes), bajar)
+    except httpx.HTTPStatusError as ex:
+        if ex.response.status_code == 404:
+            return False
+        raise
+    return True
+
+
+def _leer_feed(f, enlaces: dict | None = None):
+    """Recorre las licitaciones de un ATOM sin cargarlo entero. En `enlaces` deja los de la cabecera (next...)."""
+    a = f"{{{NS['a']}}}"
+    publicado, raiz, en_entrada = None, None, False
+    for evento, el in ET.iterparse(f, events=("start", "end")):
+        if raiz is None:
+            raiz = el
+        if el.tag == a + "entry":
+            en_entrada = evento == "start"
+            if evento == "end":
+                if d := _parse_entry(el):
+                    yield {**d, "publicado": publicado}
+                raiz.clear()
+        elif evento == "end" and not en_entrada:
+            if el.tag == a + "updated":
+                publicado = (el.text or "").strip() or None
+            elif el.tag == a + "link" and enlaces is not None:
+                enlaces[el.get("rel")] = el.get("href")
+
+
+def leer_zip(fichero: Path):
+    with zipfile.ZipFile(fichero) as z:
+        for nombre in z.namelist():
+            if nombre.endswith(".atom"):
+                with z.open(nombre) as f:
+                    yield from _leer_feed(f)
+
+
 class _Indice:
     """Índice en memoria de licitaciones, alimentado en segundo plano desde el feed oficial.
 
-    Al arrancar lee hacia atrás `paginas_iniciales` páginas (≈ 2 días cada una) para
-    cubrir las licitaciones que siguen en plazo, y luego refresca la cabeza del feed
-    cada `refresco` segundos.
+    Al arrancar lee la página más reciente (para responder enseguida), después los ficheros
+    del mes actual y el anterior, y luego refresca la cabeza del feed cada `refresco` segundos.
     """
 
-    def __init__(self, paginas_iniciales: int = 15, refresco: int = 1800):
-        self.paginas_iniciales = paginas_iniciales
+    def __init__(self, refresco: int = 1800):
         self.refresco = refresco
         self.datos: dict[str, dict] = {}
         self.desde: str | None = None      # fecha de actualización más antigua cubierta
         self.hasta: str | None = None      # más reciente
+        self.publicado: str | None = None    # última tanda oficial leída
+        self._sin_huecos: str | None = None  # hasta aquí no falta nada: las páginas se leen de más nueva a más vieja
         self.cargando = False
         self.error: str | None = None
         self._lock = threading.Lock()
         self._hilo: threading.Thread | None = None
 
     def _pagina(self, url: str):
-        r = http().get(url)
-        r.raise_for_status()
-        raiz = ET.fromstring(r.content)
-        entradas = [d for e in raiz.findall("a:entry", NS) if (d := _parse_entry(e))]
-        sig = next((l.get("href") for l in raiz.findall("a:link", NS) if l.get("rel") == "next"), None)
-        return entradas, sig
+        def leer(u):
+            r = http().get(u)
+            r.raise_for_status()
+            enlaces: dict = {}
+            return list(_leer_feed(io.BytesIO(r.content), enlaces)), enlaces.get("next")
+        return _con_reintentos(url, leer)
+
+    def cargar_meses(self) -> None:
+        """Lee el mes actual y el anterior. Solo conserva lo que sigue en plazo: el resto son cientos de miles."""
+        primero = hoy().replace(day=1)
+        ultima: dict[str, str] = {}      # id -> fecha de su actualización más reciente
+        vivas: dict[str, dict] = {}
+        publicado = ""
+        with tempfile.TemporaryDirectory() as carpeta:
+            zip_mes = Path(carpeta, "mes.zip")
+            for mes in ((primero - timedelta(days=1)).replace(day=1), primero):
+                if not descargar_mes(mes, zip_mes):
+                    if mes == primero and hoy().day <= 2:
+                        continue
+                    raise OSError(f"no está el fichero de {mes:%Y-%m}")
+                for d in leer_zip(zip_mes):
+                    u = d["actualizado"] or ""
+                    publicado = max(publicado, d["publicado"] or "")
+                    if u < ultima.get(d["id"], ""):
+                        continue
+                    ultima[d["id"]] = u
+                    if _en_plazo(d):
+                        vivas[d["id"]] = d
+                    else:
+                        vivas.pop(d["id"], None)
+        if not ultima:
+            raise OSError("los ficheros mensuales no traen licitaciones")
+        # Lo ya leído de la cabeza del feed que se haya cerrado o anulado se resuelve por fecha en _guardar
+        self._guardar(list(vivas.values()))
+        with self._lock:
+            self.desde = min(ultima.values())
+            self.hasta = max(self.hasta or "", max(ultima.values()))
+            self.publicado = max(self.publicado or "", publicado)
+            self._sin_huecos = max(ultima.values())
+
+    def completar(self) -> None:
+        """Lee las páginas publicadas después de los ficheros mensuales, sin dejar huecos."""
+        paginas = 60   # una semana acumulada son ~25
+        if not self.cargar(paginas, parar_en=self._sin_huecos):
+            raise OSError(f"faltan licitaciones: {paginas} páginas no bastan")
+        self._sin_huecos = self.hasta
+
+    def exportar(self, fichero: str | Path) -> None:
+        with self._lock:
+            datos = {"desde": self.desde, "hasta": self.hasta, "publicado": self.publicado,
+                     "licitaciones": list(self.datos.values())}
+        with gzip.open(fichero, "wt", encoding="utf-8") as f:
+            json.dump(datos, f, ensure_ascii=False)
+
+    def importar(self, fichero: str | Path) -> None:
+        with gzip.open(fichero, "rt", encoding="utf-8") as f:
+            datos = json.load(f)
+        self._guardar(datos["licitaciones"])
+        self.desde, self.hasta, self.publicado = datos["desde"], datos["hasta"], datos["publicado"]
 
     def _guardar(self, entradas: list[dict]) -> None:
         with self._lock:
@@ -116,33 +253,34 @@ class _Indice:
                     self.desde = u
                 if u and (self.hasta is None or u > self.hasta):
                     self.hasta = u
+                self.publicado = max(self.publicado or "", d["publicado"] or "") or None
 
-    def cargar(self, paginas: int, parar_en: str | None = None) -> None:
+    def cargar(self, paginas: int, parar_en: str | None = None) -> bool:
+        """Lee páginas de la más nueva a la más vieja. True si llegó hasta `parar_en` (o al final del feed)."""
         url = FEED
         for _ in range(paginas):
             entradas, url = self._pagina(url)
             self._guardar(entradas)
-            if parar_en and entradas and min(e["actualizado"] or "" for e in entradas) <= parar_en:
-                break
-            if not url:
-                break
+            if not url or (parar_en and entradas and min(e["actualizado"] or "" for e in entradas) <= parar_en):
+                return True
+        return False
 
     def _bucle(self) -> None:
-        import time
-        self.cargando = True
-        try:
-            self.cargar(self.paginas_iniciales)
-        except Exception as ex:  # noqa: BLE001
-            self.error = f"{type(ex).__name__}: {ex}"
-        self.cargando = False
+        completo = False
         while True:
-            time.sleep(self.refresco)
+            self.cargando = not completo
             try:
-                self.cargar(10, parar_en=self.hasta)
+                if not completo:
+                    self.cargar(1)
+                    self.cargar_meses()
+                    completo = True
+                self.completar()
                 self.error = None
             except Exception as ex:  # noqa: BLE001
                 self.error = f"{type(ex).__name__}: {ex}"
+            self.cargando = False
             self._purgar()
+            time.sleep(self.refresco)
 
     def _purgar(self) -> None:
         """Quita licitaciones cuyo plazo terminó hace más de 7 días, para no crecer sin fin."""
@@ -164,7 +302,7 @@ class _Indice:
 
     def cobertura(self) -> dict:
         return {"licitaciones_en_indice": len(self.datos), "actualizadas_desde": self.desde,
-                "actualizadas_hasta": self.hasta, "cargando_en_segundo_plano": self.cargando,
+                "actualizadas_hasta": self.hasta, "ultima_publicacion": self.publicado, "cargando_en_segundo_plano": self.cargando,
                 "ultimo_error": self.error}
 
 
@@ -223,3 +361,11 @@ def buscar_licitaciones(
                  "Contratación del Sector Público. Algunas comunidades (p. ej. Cataluña, País Vasco, Madrid, "
                  "Andalucía, Galicia, Navarra, La Rioja) tienen además plataformas propias que se agregan con retraso.",
     }
+
+
+if __name__ == "__main__":  # python -m radar.placsp licitaciones.json.gz
+    INDICE.cargar_meses()
+    print("Ficheros mensuales:", INDICE.cobertura(), flush=True)
+    INDICE.completar()
+    INDICE.exportar(sys.argv[1])
+    print(INDICE.cobertura())

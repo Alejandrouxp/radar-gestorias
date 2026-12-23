@@ -35,18 +35,19 @@ def fuentes(monkeypatch):
     def lic(**k):
         base = {"organo": "Ayto", "importe_sin_iva_eur": 12500.0, "enlace": "https://l"}
         return {"resultados": [
-            {**base, "titulo": "L nueva", "fin_presentacion": dia(20), "actualizado": dia(-1) + "T10:00"},
-            {**base, "titulo": "L vence", "fin_presentacion": dia(3), "actualizado": dia(-20) + "T10:00"},
-            {**base, "titulo": "L lejana", "fin_presentacion": dia(30), "actualizado": dia(-20) + "T10:00"}]}
+            {**base, "titulo": "L nueva", "fin_presentacion": dia(20), "actualizado": dia(-20), "publicado": dia(-1) + "T10:00"},
+            {**base, "titulo": "L vence", "fin_presentacion": dia(3), "actualizado": dia(-20), "publicado": dia(-20) + "T10:00"},
+            {**base, "titulo": "L lejana", "fin_presentacion": dia(30), "actualizado": dia(-20), "publicado": dia(-20) + "T10:00"}]}
     monkeypatch.setattr(bdns, "buscar_ayudas", buscar)
     monkeypatch.setattr(placsp, "buscar_licitaciones", lic)
-    monkeypatch.setattr(avisos, "cargar_licitaciones", lambda n: None)
+    monkeypatch.setattr(avisos, "cargar_licitaciones", lambda f=None: None)
 
 
 def test_clasifica_nuevas_y_que_vencen(fuentes):
     d = avisos.preparar({"clientes": [CLIENTE]})
     titulos = [[x["titulo"] for x in b] for _, b in d["clientes"][0]["bloques"]]
-    assert titulos == [["Ayuda N1", "Ayuda N2"], ["Ayuda V1"], ["L nueva"], ["L vence"], []]
+    assert titulos == [["Ayuda N1", "Ayuda N2"], ["Ayuda V1"], ["L nueva"], ["L vence"], ["Ayuda V2"], []]
+    assert d["total"] == 5   # las que siguen abiertas no son novedad
 
 
 def test_sin_cpv_no_busca_licitaciones(fuentes):
@@ -115,17 +116,44 @@ def test_no_envia_si_la_bdns_falla(fuentes, monkeypatch):
     assert avisos.main(["--enviar"]) == 1
 
 
-def test_reintenta_paginas_de_licitaciones(monkeypatch):
-    llamadas = []
+def test_licitaciones_atrasadas_cuentan_como_no_disponibles(tmp_path, monkeypatch):
+    for dias, vale in ((1, True), (10, False)):
+        indice = placsp._Indice()
+        indice.desde = indice.hasta = indice.publicado = dia(-dias) + "T10:00"
+        indice.exportar(tmp_path / "i.gz")
+        monkeypatch.setattr(placsp, "INDICE", placsp._Indice())
+        if vale:
+            avisos.cargar_licitaciones(tmp_path / "i.gz")
+        else:
+            with pytest.raises(avisos.FuenteNoDisponible):
+                avisos.cargar_licitaciones(tmp_path / "i.gz")
 
-    def pagina(url):
-        llamadas.append(url)
-        if len(llamadas) == 2:
-            raise OSError("corte")
-        return [], "pagina2" if url == placsp.FEED else None
-    monkeypatch.setattr(placsp.INDICE, "_pagina", pagina)
-    avisos.cargar_licitaciones(5, espera=0)
-    assert llamadas == [placsp.FEED, "pagina2", "pagina2"]
+
+def test_prueba_de_correo_solo_va_a_la_cuenta_propia(fuentes, monkeypatch, capsys):
+    _entorno(monkeypatch)
+    enviados = []
+    monkeypatch.setattr(avisos, "enviar", lambda m, u, c: enviados.append(m["To"]))
+    assert avisos.main(["--a-mi"]) == 0
+    assert enviados == ["yo@b.es"]
+    assert "@b.es" not in capsys.readouterr().out
+
+
+def test_clave_de_gmail_con_espacios_y_conexion_verificada(monkeypatch):
+    visto = {}
+
+    class Smtp:
+        def __init__(self, servidor, puerto, timeout, context):
+            visto["verifica"] = context.check_hostname
+
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def login(self, u, c): visto["clave"] = c
+        def send_message(self, m): visto["para"] = m["To"]
+    monkeypatch.delenv("SMTP_SERVIDOR", raising=False)
+    monkeypatch.setattr(avisos.smtplib, "SMTP_SSL", Smtp)
+    m = avisos.crear_email("a@b.es", {"clientes": [], "total": 0}, "yo@b.es")
+    avisos.enviar(m, "yo@b.es", "abcd efgh\u00a0ijkl mnop")
+    assert visto == {"verifica": True, "clave": "abcdefghijklmnop", "para": "a@b.es"}
 
 
 def test_reintenta_fichas_de_ayudas(monkeypatch):
