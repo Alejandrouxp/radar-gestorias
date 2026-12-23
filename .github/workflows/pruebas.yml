@@ -18,5 +18,35 @@ jobs:
           python-version: "3.11"
       - run: pip install "httpx>=0.27" tzdata pytest
       - run: pytest -q
-      - name: Aviso de ejemplo con datos reales
-        run: python -u -m radar.avisos --demo
+      - name: Diagnóstico temporal
+        timeout-minutes: 9
+        run: |
+          python -u - <<'PY'
+          import time, collections, json
+          from concurrent.futures import ThreadPoolExecutor
+          from radar import bdns
+          from radar.util import http, hoy
+          from datetime import timedelta
+          C=collections.Counter
+          p={"fechaDesde":(hoy()-timedelta(days=90)).strftime("%d/%m/%Y"),"fechaHasta":hoy().strftime("%d/%m/%Y"),"order":"numeroConvocatoria","direccion":"desc","pageSize":50,"page":0,"tiposBeneficiario":3,"regiones":",".join(map(str,bdns._ids_regiones("madrid")))}
+          r=bdns._get("convocatorias/busqueda",p); print("total",r["totalElements"], "last", r.get("last"))
+          nums=[c["numeroConvocatoria"] for c in r["content"]]
+          for w in (4,2,1):
+              e=C(); a=time.time()
+              def f(n):
+                  try:
+                      x=http().get(bdns.API+"/convocatorias",params={"vpd":"GE","numConv":n}); e[x.status_code]+=1; return x.headers.get("retry-after")
+                  except Exception as ex: e[type(ex).__name__]+=1
+              with ThreadPoolExecutor(w) as ex: ra=set(ex.map(f,nums[:24]))
+              print("hilos",w,dict(e),"retry-after",ra,round(time.time()-a,1),"s"); time.sleep(20)
+          ds=[]
+          for n in nums[:40]:
+              for k in range(3):
+                  try: ds.append(bdns.detalle(n)); break
+                  except Exception: time.sleep(4)
+          print("leidas",len(ds))
+          print("estados",C(bdns.calcular_estado(d,"madrid")["estado"] for d in ds))
+          print("sectores",C(str(s.get("codigo")) for d in ds for s in (d.get("sectores") or [])).most_common(25), "sin sector",sum(not d.get("sectores") for d in ds))
+          for d in ds[:14]:
+              print(d.get("codigoBDNS"),d.get("fechaRecepcion"),bdns.calcular_estado(d,"madrid")["estado"],d.get("fechaInicioSolicitud"),d.get("fechaFinSolicitud"),"|",d.get("textInicio"),"|",d.get("textFin"),"|",d.get("tipoConvocatoria"),"|",(d.get("descripcion") or "")[:70])
+          PY
