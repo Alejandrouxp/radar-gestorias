@@ -38,6 +38,7 @@ def radar_cliente(
     ayudas = bdns.buscar_ayudas(
         texto=palabras_clave, comunidad=ccaa, beneficiario=TIPOS_CLIENTE[tipo], cnae=cnae,
         dias_atras=dias_atras, solo_abiertas=True, max_resultados=max_resultados,
+        incluir_instrumentales=False,
     )
     for a in ayudas["resultados"]:
         fin = a["plazo"]["fin"]

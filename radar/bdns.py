@@ -227,6 +227,20 @@ def _resumen(d: dict, comunidad: str | None) -> dict:
     }
 
 
+# Secciones de la CNAE-2025 (la que usa la BDNS) y sus divisiones de dos dígitos.
+_SECCIONES_CNAE = {
+    "A": (1, 3), "B": (5, 9), "C": (10, 33), "D": (35, 35), "E": (36, 39), "F": (41, 43), "G": (46, 47),
+    "H": (49, 53), "I": (55, 56), "J": (58, 60), "K": (61, 63), "L": (64, 66), "M": (68, 68), "N": (69, 75),
+    "O": (77, 82), "P": (84, 84), "Q": (85, 85), "R": (86, 88), "S": (90, 93), "T": (94, 96), "U": (97, 98),
+    "V": (99, 99),
+}
+
+
+def _seccion_cnae(division: str) -> str | None:
+    n = int(division)
+    return next((s for s, (a, b) in _SECCIONES_CNAE.items() if a <= n <= b), None)
+
+
 def _encaja_sector(d: dict, cnae: str | None) -> bool:
     if not cnae:
         return True
@@ -234,7 +248,12 @@ def _encaja_sector(d: dict, cnae: str | None) -> bool:
     if not sectores:
         return True  # sin sector indicado = abierta a cualquier sector
     cnae = re.sub(r"\D", "", cnae)[:2]
-    return any(str(s.get("codigo") or "").startswith(cnae) for s in sectores)
+    if not cnae:
+        return True
+    # La convocatoria puede indicar la división ("56", "56.1") o la sección entera ("I" = hostelería)
+    seccion = _seccion_cnae(cnae)
+    codigos = [str(s.get("codigo") or "").strip().upper() for s in sectores]
+    return any(c == seccion or c.startswith(cnae) for c in codigos)
 
 
 def buscar_ayudas(
@@ -247,6 +266,7 @@ def buscar_ayudas(
     solo_abiertas: bool = True,
     max_resultados: int = 20,
     max_revisadas: int = 120,
+    incluir_instrumentales: bool = True,
 ) -> dict:
     """Busca convocatorias registradas en los últimos `dias_atras` días y calcula su plazo."""
     comunidad = clave_comunidad(comunidad)
@@ -291,6 +311,9 @@ def buscar_ayudas(
     resultados = []
     for d in detalles:
         if not d or not _encaja_sector(d, cnae):
+            continue
+        # Concesiones directas "instrumentales": ayudas ya asignadas o rebajas fiscales, no se solicitan
+        if not incluir_instrumentales and "instrumental" in normaliza(d.get("tipoConvocatoria")):
             continue
         res = _resumen(d, comunidad)
         if solo_abiertas and res["plazo"]["estado"] not in ("abierta", "proxima"):

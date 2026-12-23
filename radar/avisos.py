@@ -137,8 +137,9 @@ def _buscar_ayudas(intentos: int = 5, espera: float = 30, **k) -> dict:
 
 def _ayudas(c: dict, ccaa: str | None) -> tuple[list[dict], list[dict]]:
     comun = dict(texto=c.get("palabras", ""), comunidad=ccaa, beneficiario=TIPOS_CLIENTE[c["tipo"]],
-                 cnae=c.get("cnae"), solo_abiertas=False, max_resultados=1000)
-    recientes = _buscar_ayudas(dias_atras=DIAS_NUEVO, max_revisadas=300, **comun)
+                 cnae=c.get("cnae"), solo_abiertas=False, max_resultados=1000,
+                 incluir_instrumentales=False)
+    recientes = _buscar_ayudas(dias_atras=DIAS_NUEVO, max_revisadas=600, **comun)
     anteriores = _buscar_ayudas(dias_atras=90, max_revisadas=400, **comun)
 
     def item(a):

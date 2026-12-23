@@ -18,19 +18,5 @@ jobs:
           python-version: "3.11"
       - run: pip install "httpx>=0.27" tzdata pytest
       - run: pytest -q
-      - name: Diagnóstico temporal
-        timeout-minutes: 9
-        run: |
-          python -u - <<'PY'
-          import time
-          from radar import bdns
-          vistos={}
-          a=time.time()
-          for com in ("madrid","andalucia"):
-              r=bdns.buscar_ayudas(comunidad=com,dias_atras=60,solo_abiertas=False,max_resultados=999,max_revisadas=250)
-              print(com,r["total_registradas_en_periodo"],r["revisadas"],"no leidas",r["fichas_no_leidas"],round(time.time()-a),"s")
-              for x in r["resultados"]:
-                  for s in x["sectores"]:
-                      if s.split()[0].isalpha(): vistos[s]=vistos.get(s,0)+1
-          for s in sorted(vistos): print(s[:110],vistos[s])
-          PY
+      - name: Aviso de ejemplo con datos reales
+        run: python -u -m radar.avisos --demo
