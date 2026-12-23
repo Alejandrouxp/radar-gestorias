@@ -46,7 +46,7 @@ def fuentes(monkeypatch):
 def test_clasifica_nuevas_y_que_vencen(fuentes):
     d = avisos.preparar({"clientes": [CLIENTE]})
     titulos = [[x["titulo"] for x in b] for _, b in d["clientes"][0]["bloques"]]
-    assert titulos == [["Ayuda N1", "Ayuda N2"], ["Ayuda V1"], ["L nueva"], ["L vence"]]
+    assert titulos == [["Ayuda N1", "Ayuda N2"], ["Ayuda V1"], ["L nueva"], ["L vence"], []]
 
 
 def test_sin_cpv_no_busca_licitaciones(fuentes):
@@ -133,3 +133,11 @@ def test_reintenta_fichas_de_ayudas(monkeypatch):
     monkeypatch.setattr(bdns, "buscar_ayudas",
                         lambda **k: {"revisadas": 50, "fichas_no_leidas": next(faltan), "resultados": []})
     assert avisos._buscar_ayudas()["fichas_no_leidas"] == 0
+
+
+def test_ayudas_de_otro_sector_van_aparte_y_no_cuentan(monkeypatch):
+    a = {**ayuda("X", "abierta", dia(30)), "sectores": ["Q EDUCACIÓN"]}
+    monkeypatch.setattr(bdns, "buscar_ayudas", lambda **k: {"revisadas": 1, "fichas_no_leidas": 0, "resultados": [a]})
+    d = avisos.preparar({"clientes": [{"tipo": "autonomo", "comunidad": "madrid", "cnae": "56"}]})
+    bloques = dict(d["clientes"][0]["bloques"])
+    assert [x["titulo"] for x in bloques[avisos.OTRAS]] == ["Ayuda X"] and d["total"] == 0

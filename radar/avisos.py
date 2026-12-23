@@ -44,11 +44,13 @@ class FuenteNoDisponible(RuntimeError):
 DIAS_NUEVO = 7
 DIAS_VENCE = 10          # días naturales para "cierran pronto"
 MAX_POR_BLOQUE = 10
+OTRAS = "Ayudas nuevas de otros sectores, por si alguna encaja"
 PAGINAS_PLACSP = 25      # ≈ 2 días por página; cada una pesa ~9 MB y tarda ~40 s
 LIMITE_CLIENTES = {"pro": 5, "despacho": 25}
 
 DEMO = [{"email": "demo@example.com", "plan": "pro", "clientes": [
     {"nombre": "Bar en Madrid", "tipo": "autonomo", "comunidad": "madrid", "cnae": "56"},
+    {"nombre": "Productora cultural", "tipo": "pyme", "comunidad": "madrid", "cnae": "90"},
     {"nombre": "Empresa de limpieza", "tipo": "pyme", "comunidad": "madrid", "cnae": "81", "cpv": "909"},
 ]}]
 
@@ -135,9 +137,18 @@ def _buscar_ayudas(intentos: int = 5, espera: float = 30, **k) -> dict:
     return r
 
 
-def _ayudas(c: dict, ccaa: str | None) -> tuple[list[dict], list[dict]]:
+def _es_del_sector(a: dict, cnae: str | None) -> bool:
+    return bdns._encaja_sector({"sectores": [{"codigo": s.split()[0]} for s in a.get("sectores") or [] if s.split()]}, cnae)
+
+
+def _ayudas(c: dict, ccaa: str | None) -> tuple[list[dict], list[dict], list[dict]]:
+    """Devuelve (nuevas de su sector, que cierran pronto de su sector, nuevas de otros sectores).
+
+    Las de otros sectores se enseñan aparte porque la BDNS a veces clasifica la ayuda por su finalidad
+    (ej. contratación → "educación") y no por quién puede pedirla.
+    """
     comun = dict(texto=c.get("palabras", ""), comunidad=ccaa, beneficiario=TIPOS_CLIENTE[c["tipo"]],
-                 cnae=c.get("cnae"), solo_abiertas=False, max_resultados=1000,
+                 solo_abiertas=False, max_resultados=1000,
                  incluir_instrumentales=False)
     recientes = _buscar_ayudas(dias_atras=DIAS_NUEVO, max_revisadas=600, **comun)
     anteriores = _buscar_ayudas(dias_atras=90, max_revisadas=400, **comun)
@@ -151,9 +162,12 @@ def _ayudas(c: dict, ccaa: str | None) -> tuple[list[dict], list[dict]]:
     nuevas = [a for a in recientes["resultados"] if a["plazo"]["estado"] in ("abierta", "proxima", "sin_fecha")]
     vistas = {a["codigo_bdns"] for a in nuevas}
     limite = (hoy() + timedelta(days=DIAS_VENCE)).isoformat()
+    propias = [a for a in nuevas if _es_del_sector(a, c.get("cnae"))]
+    otras = [a for a in nuevas if not _es_del_sector(a, c.get("cnae"))]
     vencen = [a for a in anteriores["resultados"] if a["plazo"]["estado"] == "abierta"
+              and _es_del_sector(a, c.get("cnae"))
               and a["codigo_bdns"] not in vistas and a["plazo"]["fin"] <= limite]
-    return [item(a) for a in nuevas], [item(a) for a in vencen]
+    return [item(a) for a in propias], [item(a) for a in vencen], [item(a) for a in otras]
 
 
 def _licitaciones(c: dict, ccaa: str | None) -> tuple[list[dict], list[dict]]:
@@ -178,7 +192,7 @@ def preparar(suscriptor: dict, placsp_ok: bool = True) -> dict:
     clientes = []
     for c in suscriptor["clientes"]:
         ccaa = clave_comunidad(c.get("comunidad"))
-        ay_n, ay_v = _ayudas(c, ccaa)
+        ay_n, ay_v, ay_o = _ayudas(c, ccaa)
         # Sin CPV ni palabras saldrían todas las licitaciones de la comunidad: no aporta nada.
         pide_lic = bool(c.get("cpv") or c.get("palabras_licitaciones"))
         li_n, li_v = _licitaciones(c, ccaa) if pide_lic and placsp_ok else ([], [])
@@ -186,10 +200,11 @@ def preparar(suscriptor: dict, placsp_ok: bool = True) -> dict:
             "nombre": c.get("nombre") or "Cliente",
             "comunidad": COMUNIDADES[ccaa][0] if ccaa else "Toda España",
             "bloques": [("Ayudas nuevas", ay_n), ("Ayudas que cierran pronto", ay_v),
-                        ("Licitaciones nuevas o actualizadas", li_n), ("Licitaciones que cierran pronto", li_v)],
+                        ("Licitaciones nuevas o actualizadas", li_n), ("Licitaciones que cierran pronto", li_v),
+                        (OTRAS, ay_o)],
             "faltan_licitaciones": pide_lic and not placsp_ok,
         })
-    return {"clientes": clientes, "total": sum(len(b) for c in clientes for _, b in c["bloques"])}
+    return {"clientes": clientes, "total": sum(len(b) for c in clientes for t, b in c["bloques"] if t != OTRAS)}
 
 
 # ---------------------------------------------------------------- email
@@ -246,8 +261,8 @@ def a_html(datos: dict, contacto: str) -> str:
                 h.append(f'<p style="color:#666">Y {len(items) - MAX_POR_BLOQUE} más: búscalas en la web del Radar.</p>')
         if c["faltan_licitaciones"]:
             h.append(f'<p style="color:#a33">{SIN_LIC}</p>')
-        elif not any(b for _, b in c["bloques"]):
-            h.append('<p>Sin novedades esta semana.</p>')
+        elif not any(b for t_, b in c["bloques"] if t_ != OTRAS):
+            h.append('<p>Sin novedades de su sector esta semana.</p>')
     baja = f"mailto:{contacto}?subject=" + quote("Baja del aviso semanal")
     h.append(f'<p style="color:#666;font-size:12px;border-top:1px solid #ddd;padding-top:12px;margin-top:28px">{PIE}<br>'
              f'¿No quieres recibirlo? <a href="{escape(baja, quote=True)}">Darme de baja</a>.</p></div>')
@@ -268,8 +283,8 @@ def a_texto(datos: dict, contacto: str) -> str:
                 t.append("")
         if c["faltan_licitaciones"]:
             t += [SIN_LIC, ""]
-        elif not any(b for _, b in c["bloques"]):
-            t += ["Sin novedades esta semana.", ""]
+        elif not any(b for t_, b in c["bloques"] if t_ != OTRAS):
+            t += ["Sin novedades de su sector esta semana.", ""]
     return "\n".join(t + [PIE, f"Para darte de baja, escribe a {contacto} con el asunto «Baja del aviso semanal»."])
 
 
