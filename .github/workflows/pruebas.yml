@@ -22,31 +22,15 @@ jobs:
         timeout-minutes: 9
         run: |
           python -u - <<'PY'
-          import time, collections, json
-          from concurrent.futures import ThreadPoolExecutor
+          import time
           from radar import bdns
-          from radar.util import http, hoy
-          from datetime import timedelta
-          C=collections.Counter
-          p={"fechaDesde":(hoy()-timedelta(days=90)).strftime("%d/%m/%Y"),"fechaHasta":hoy().strftime("%d/%m/%Y"),"order":"numeroConvocatoria","direccion":"desc","pageSize":50,"page":0,"tiposBeneficiario":3,"regiones":",".join(map(str,bdns._ids_regiones("madrid")))}
-          r=bdns._get("convocatorias/busqueda",p); print("total",r["totalElements"], "last", r.get("last"))
-          nums=[c["numeroConvocatoria"] for c in r["content"]]
-          for w in (4,2,1):
-              e=C(); a=time.time()
-              def f(n):
-                  try:
-                      x=http().get(bdns.API+"/convocatorias",params={"vpd":"GE","numConv":n}); e[x.status_code]+=1; return x.headers.get("retry-after")
-                  except Exception as ex: e[type(ex).__name__]+=1
-              with ThreadPoolExecutor(w) as ex: ra=set(ex.map(f,nums[:24]))
-              print("hilos",w,dict(e),"retry-after",ra,round(time.time()-a,1),"s"); time.sleep(20)
-          ds=[]
-          for n in nums[:40]:
-              for k in range(3):
-                  try: ds.append(bdns.detalle(n)); break
-                  except Exception: time.sleep(4)
-          print("leidas",len(ds))
-          print("estados",C(bdns.calcular_estado(d,"madrid")["estado"] for d in ds))
-          print("sectores",C(str(s.get("codigo")) for d in ds for s in (d.get("sectores") or [])).most_common(25), "sin sector",sum(not d.get("sectores") for d in ds))
-          for d in ds[:14]:
-              print(d.get("codigoBDNS"),d.get("fechaRecepcion"),bdns.calcular_estado(d,"madrid")["estado"],d.get("fechaInicioSolicitud"),d.get("fechaFinSolicitud"),"|",d.get("textInicio"),"|",d.get("textFin"),"|",d.get("tipoConvocatoria"),"|",(d.get("descripcion") or "")[:70])
+          vistos={}
+          a=time.time()
+          for com in ("madrid","andalucia"):
+              r=bdns.buscar_ayudas(comunidad=com,dias_atras=60,solo_abiertas=False,max_resultados=999,max_revisadas=250)
+              print(com,r["total_registradas_en_periodo"],r["revisadas"],"no leidas",r["fichas_no_leidas"],round(time.time()-a),"s")
+              for x in r["resultados"]:
+                  for s in x["sectores"]:
+                      if s.split()[0].isalpha(): vistos[s]=vistos.get(s,0)+1
+          for s in sorted(vistos): print(s[:110],vistos[s])
           PY

@@ -6,8 +6,11 @@ Aviso legal de reutilización: https://www.infosubvenciones.es/bdnstrans/GE/es/a
 from __future__ import annotations
 
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
+
+import httpx
 
 from .comunidades import COMUNIDADES, clave_comunidad, comunidades_en_texto, nuts_de
 from .plazos import calcular_vencimiento
@@ -51,7 +54,16 @@ def _get(ruta: str, params: dict | None = None, ttl: float = 1800):
     if v is not None:
         return v
     p = {"vpd": "GE", **(params or {})}
-    r = http().get(f"{API}/{ruta}", params=p)
+    for espera in (1, 3, 8, 20, None):
+        try:
+            r = http().get(f"{API}/{ruta}", params=p)
+            # 429 = demasiadas peticiones; 5xx = fallo pasajero del servidor
+            if espera is None or (r.status_code != 429 and r.status_code < 500):
+                break
+        except httpx.TransportError:
+            if espera is None or espera > 3:  # sin conexión: no alargar la espera
+                raise
+        time.sleep(espera)
     r.raise_for_status()
     v = r.json()
     _cache.set(clave, v, ttl)
@@ -273,7 +285,7 @@ def buscar_ayudas(
         pagina += 1
     listado = listado[:max_revisadas]
 
-    with ThreadPoolExecutor(max_workers=4) as ex:
+    with ThreadPoolExecutor(max_workers=2) as ex:
         detalles = list(ex.map(lambda c: _safe_detalle(c["numeroConvocatoria"]), listado))
 
     resultados = []
