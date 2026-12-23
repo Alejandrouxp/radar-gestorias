@@ -1,0 +1,37 @@
+# Envía el aviso semanal cada lunes. Sin suscriptores configurados no hace nada.
+# A mano (Run workflow) es una prueba que no envía, salvo que marques "enviar".
+name: Aviso semanal
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"   # lunes, 06:17 en invierno y 07:17 en verano (hora peninsular)
+  workflow_dispatch:
+    inputs:
+      enviar:
+        description: Enviar los emails de verdad
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency: aviso-semanal
+
+jobs:
+  aviso:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install "httpx>=0.27" tzdata
+      - name: Preparar y enviar
+        env:
+          RADAR_SUSCRIPTORES: ${{ secrets.RADAR_SUSCRIPTORES }}
+          SMTP_USUARIO: ${{ secrets.SMTP_USUARIO }}
+          SMTP_CLAVE: ${{ secrets.SMTP_CLAVE }}
+          ENVIAR: ${{ github.event_name == 'schedule' || inputs.enviar }}
+        run: |
+          if [ "$ENVIAR" = "true" ]; then python -m radar.avisos --enviar; else python -m radar.avisos; fi

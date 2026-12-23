@@ -194,9 +194,9 @@ def _texto_planes() -> str:
     if limite and limite != "0":
         partes.append(f"- **Gratis**: {limite} consultas al día, sin registro.\n")
     if pro:
-        partes.append(f"- **Pro — 19 €/mes**: sin límite diario, 1 clave de acceso. [Suscribirme]({pro})\n")
+        partes.append(f"- **Pro — 19 €/mes**: sin límite diario, aviso semanal por email (5 perfiles) y 1 clave de acceso. [Suscribirme]({pro})\n")
     if despacho:
-        partes.append(f"- **Despacho — 49 €/mes**: sin límite, hasta 5 claves. [Suscribirme]({despacho})\n")
+        partes.append(f"- **Despacho — 49 €/mes**: sin límite, aviso semanal por email (25 perfiles) y hasta 5 claves. [Suscribirme]({despacho})\n")
     partes.append("\nTras el pago recibirás tu clave por email. Envíala en la cabecera `X-API-Key`.")
     return "".join(partes)
 

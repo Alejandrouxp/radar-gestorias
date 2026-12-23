@@ -290,6 +290,7 @@ def buscar_ayudas(
     return {
         "total_registradas_en_periodo": total,
         "revisadas": len(listado),
+        "fichas_no_leidas": sum(1 for d in detalles if not d),
         "encontradas": len(resultados),
         "resultados": resultados[: int(max_resultados)],
         "filtros": {"texto": texto, "comunidad": comunidad, "beneficiario": beneficiario,

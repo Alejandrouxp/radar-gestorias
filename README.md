@@ -112,6 +112,36 @@ Los clientes envían su clave en la cabecera `X-API-Key` (o `Authorization: Bear
 {"mcpServers": {"radar-gestorias": {"url": "https://andruxp-radar-gestorias.hf.space/gradio_api/mcp/", "headers": {"X-API-Key": "TU_CLAVE"}}}}
 ```
 
+## Aviso semanal por email
+
+Cada lunes, `.github/workflows/aviso-semanal.yml` busca lo nuevo y lo que cierra pronto para cada cliente de cada suscriptor y se lo envía por email. Se configura en GitHub (*Settings → Secrets and variables → Actions → New repository secret*):
+
+| Secreto | Qué es |
+|---|---|
+| `SMTP_USUARIO` | Cuenta que envía (ej. tu Gmail) |
+| `SMTP_CLAVE` | Contraseña de aplicación de esa cuenta, no la contraseña normal |
+| `RADAR_SUSCRIPTORES` | Lista JSON de suscriptores, como la de abajo |
+
+```json
+[
+  {
+    "email": "gestoria@example.com",
+    "plan": "pro",
+    "hasta": "2027-01-31",
+    "clientes": [
+      {"nombre": "Hostelería Madrid", "tipo": "autonomo", "comunidad": "madrid", "cnae": "56"},
+      {"nombre": "Limpieza Madrid", "tipo": "pyme", "comunidad": "madrid", "cnae": "81", "cpv": "909"}
+    ]
+  }
+]
+```
+
+- `plan`: `pro` (5 perfiles) o `despacho` (25). `hasta`: último día de una prueba; quítalo para quien paga. `"activo": false`: baja.
+- `palabras` filtra las ayudas por título. Las licitaciones solo se incluyen si hay `cpv` o `palabras_licitaciones`.
+- Usa nombres genéricos de perfil, no datos personales de los clientes.
+- Probar sin enviar: `python -m radar.avisos --demo --html salida/`, o *Actions → Aviso semanal → Run workflow*.
+- GitHub pausa las tareas programadas de un repositorio público tras 60 días sin actividad: si llega ese aviso, reactívala en *Actions*.
+
 ## Límites y avisos
 
 - Resultados **orientativos**: verifica siempre en la convocatoria, el pliego o la norma oficial.
