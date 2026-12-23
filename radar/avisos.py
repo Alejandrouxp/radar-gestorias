@@ -28,11 +28,18 @@ from html import escape
 from pathlib import Path
 from urllib.parse import quote
 
+import httpx
+
 from . import bdns, placsp
 from .comunidades import COMUNIDADES, clave_comunidad
 from .perfil import TIPOS_CLIENTE
 from .plazos import contar_dias_habiles
 from .util import hoy, parse_fecha
+
+
+class FuenteNoDisponible(RuntimeError):
+    """Una fuente oficial no responde bien. Su mensaje nunca lleva datos de suscriptores."""
+
 
 DIAS_NUEVO = 7
 DIAS_VENCE = 10          # días naturales para "cierran pronto"
@@ -86,7 +93,7 @@ def leer_suscriptores(texto: str) -> list[dict]:
 
 # ---------------------------------------------------------------- búsqueda
 
-def cargar_licitaciones(paginas: int, intentos: int = 3, espera: float = 15) -> None:
+def cargar_licitaciones(paginas: int, intentos: int = 5, espera: float = 30) -> None:
     """Lee el feed de la PLACSP página a página, reintentando cada una si falla."""
     url = placsp.FEED
     for _ in range(paginas):
@@ -97,7 +104,7 @@ def cargar_licitaciones(paginas: int, intentos: int = 3, espera: float = 15) -> 
             except Exception:  # noqa: BLE001
                 if n == intentos:
                     raise
-                time.sleep(espera)
+                time.sleep(espera * n)
         placsp.INDICE._guardar(entradas)
         if not siguiente:
             break
@@ -110,14 +117,29 @@ def _habiles(fin: str | None, ccaa: str | None) -> int | None:
     return contar_dias_habiles(hoy(), fin, [ccaa] if ccaa else [])["dias_habiles"]
 
 
+def _buscar_ayudas(intentos: int = 5, espera: float = 30, **k) -> dict:
+    """Repite la búsqueda si faltan fichas. Las ya leídas están en caché: solo se piden las que faltan."""
+    for n in range(1, intentos + 1):
+        try:
+            r = bdns.buscar_ayudas(**k)
+            if not r["fichas_no_leidas"]:
+                return r
+            fallo = f"{r['fichas_no_leidas']} de {r['revisadas']} fichas sin leer"
+        except httpx.HTTPError as e:
+            r, fallo = None, type(e).__name__
+        print(f"  BDNS, intento {n}: {fallo}")
+        if n < intentos:
+            time.sleep(espera * n)
+    if r is None or r["fichas_no_leidas"] > max(2, r["revisadas"] * 0.05):
+        raise FuenteNoDisponible(f"BDNS incompleta: {fallo}")
+    return r
+
+
 def _ayudas(c: dict, ccaa: str | None) -> tuple[list[dict], list[dict]]:
     comun = dict(texto=c.get("palabras", ""), comunidad=ccaa, beneficiario=TIPOS_CLIENTE[c["tipo"]],
                  cnae=c.get("cnae"), solo_abiertas=False, max_resultados=1000)
-    recientes = bdns.buscar_ayudas(dias_atras=DIAS_NUEVO, max_revisadas=300, **comun)
-    anteriores = bdns.buscar_ayudas(dias_atras=90, max_revisadas=400, **comun)
-    for r in (recientes, anteriores):
-        if r["fichas_no_leidas"] > max(2, r["revisadas"] * 0.1):
-            raise RuntimeError("La BDNS no ha devuelto demasiadas fichas.")
+    recientes = _buscar_ayudas(dias_atras=DIAS_NUEVO, max_revisadas=300, **comun)
+    anteriores = _buscar_ayudas(dias_atras=90, max_revisadas=400, **comun)
 
     def item(a):
         p = a["plazo"]
@@ -316,7 +338,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Suscriptor {i}: {datos['total']} resultados, {'enviado' if a.enviar else 'prueba, no enviado'}.")
         except Exception as e:  # noqa: BLE001  — un fallo no debe dejar sin aviso a los demás
             fallos += 1
-            print(f"Suscriptor {i}: ERROR, no enviado ({type(e).__name__}).")
+            detalle = str(e) if isinstance(e, FuenteNoDisponible) else type(e).__name__
+            print(f"Suscriptor {i}: ERROR, no enviado ({detalle}).")
     return 1 if fallos or not placsp_ok else 0
 
 

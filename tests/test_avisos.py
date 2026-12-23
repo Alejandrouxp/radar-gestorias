@@ -19,6 +19,11 @@ def ayuda(codigo, estado, fin):
             "plazo": {"estado": estado, "inicio": None, "fin": fin, "fin_estimado": False, "texto_plazo": "Un mes"}}
 
 
+@pytest.fixture(autouse=True)
+def sin_esperas(monkeypatch):
+    monkeypatch.setattr(avisos.time, "sleep", lambda s: None)
+
+
 @pytest.fixture
 def fuentes(monkeypatch):
     def buscar(dias_atras, **k):
@@ -121,3 +126,10 @@ def test_reintenta_paginas_de_licitaciones(monkeypatch):
     monkeypatch.setattr(placsp.INDICE, "_pagina", pagina)
     avisos.cargar_licitaciones(5, espera=0)
     assert llamadas == [placsp.FEED, "pagina2", "pagina2"]
+
+
+def test_reintenta_fichas_de_ayudas(monkeypatch):
+    faltan = iter([12, 3, 0])
+    monkeypatch.setattr(bdns, "buscar_ayudas",
+                        lambda **k: {"revisadas": 50, "fichas_no_leidas": next(faltan), "resultados": []})
+    assert avisos._buscar_ayudas()["fichas_no_leidas"] == 0
