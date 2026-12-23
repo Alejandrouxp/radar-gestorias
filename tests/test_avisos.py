@@ -35,7 +35,7 @@ def fuentes(monkeypatch):
             {**base, "titulo": "L lejana", "fin_presentacion": dia(30), "actualizado": dia(-20) + "T10:00"}]}
     monkeypatch.setattr(bdns, "buscar_ayudas", buscar)
     monkeypatch.setattr(placsp, "buscar_licitaciones", lic)
-    monkeypatch.setattr(placsp.INDICE, "cargar", lambda n: None)
+    monkeypatch.setattr(avisos, "cargar_licitaciones", lambda n: None)
 
 
 def test_clasifica_nuevas_y_que_vencen(fuentes):
@@ -108,3 +108,16 @@ def test_no_envia_si_la_bdns_falla(fuentes, monkeypatch):
                         lambda **k: {"revisadas": 50, "fichas_no_leidas": 40, "resultados": []})
     monkeypatch.setattr(avisos, "enviar", lambda *a: pytest.fail("no debe enviar"))
     assert avisos.main(["--enviar"]) == 1
+
+
+def test_reintenta_paginas_de_licitaciones(monkeypatch):
+    llamadas = []
+
+    def pagina(url):
+        llamadas.append(url)
+        if len(llamadas) == 2:
+            raise OSError("corte")
+        return [], "pagina2" if url == placsp.FEED else None
+    monkeypatch.setattr(placsp.INDICE, "_pagina", pagina)
+    avisos.cargar_licitaciones(5, espera=0)
+    assert llamadas == [placsp.FEED, "pagina2", "pagina2"]

@@ -18,21 +18,5 @@ jobs:
           python-version: "3.11"
       - run: pip install "httpx>=0.27" tzdata pytest
       - run: pytest -q
-      - name: Diagnóstico de fuentes
-        timeout-minutes: 4
-        run: |
-          python -u - <<'PY'
-          import time, httpx, datetime as d
-          H={"User-Agent":"radar-gestorias/0.1 (open data client)"}
-          def t(n,u,**k):
-              a=time.time()
-              try:
-                  r=httpx.get(u,headers=H,timeout=25,follow_redirects=True,**k); print(n,r.status_code,len(r.content),round(time.time()-a,1),flush=True); return r
-              except Exception as e: print(n,type(e).__name__,round(time.time()-a,1),flush=True)
-          B="https://www.infosubvenciones.es/bdnstrans/api/"
-          t("regiones",B+"regiones",params={"vpd":"GE"})
-          r=t("busqueda",B+"convocatorias/busqueda",params={"vpd":"GE","pageSize":50,"page":0,"order":"numeroConvocatoria","direccion":"desc"})
-          if r is not None and r.status_code==200:
-              for c in r.json()["content"][:4]: t("detalle",B+"convocatorias",params={"vpd":"GE","numConv":c["numeroConvocatoria"]})
-          t("placsp","https://contrataciondelestado.es/sindicacion/sindicacion_643/licitacionesPerfilesContratanteCompleto3.atom")
-          PY
+      - name: Aviso de ejemplo con datos reales
+        run: python -u -m radar.avisos --demo

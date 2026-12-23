@@ -21,6 +21,7 @@ import json
 import os
 import smtplib
 import sys
+import time
 from datetime import date, timedelta
 from email.message import EmailMessage
 from html import escape
@@ -36,7 +37,7 @@ from .util import hoy, parse_fecha
 DIAS_NUEVO = 7
 DIAS_VENCE = 10          # días naturales para "cierran pronto"
 MAX_POR_BLOQUE = 10
-PAGINAS_PLACSP = 25      # ≈ 2 días por página
+PAGINAS_PLACSP = 25      # ≈ 2 días por página; cada una pesa ~9 MB y tarda ~40 s
 LIMITE_CLIENTES = {"pro": 5, "despacho": 25}
 
 DEMO = [{"email": "demo@example.com", "plan": "pro", "clientes": [
@@ -84,6 +85,24 @@ def leer_suscriptores(texto: str) -> list[dict]:
 
 
 # ---------------------------------------------------------------- búsqueda
+
+def cargar_licitaciones(paginas: int, intentos: int = 3, espera: float = 15) -> None:
+    """Lee el feed de la PLACSP página a página, reintentando cada una si falla."""
+    url = placsp.FEED
+    for _ in range(paginas):
+        for n in range(1, intentos + 1):
+            try:
+                entradas, siguiente = placsp.INDICE._pagina(url)
+                break
+            except Exception:  # noqa: BLE001
+                if n == intentos:
+                    raise
+                time.sleep(espera)
+        placsp.INDICE._guardar(entradas)
+        if not siguiente:
+            break
+        url = siguiente
+
 
 def _habiles(fin: str | None, ccaa: str | None) -> int | None:
     if not fin or date.fromisoformat(fin) < hoy():
@@ -275,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
     placsp_ok = True
     if any(c.get("cpv") or c.get("palabras_licitaciones") for s in suscriptores for c in s["clientes"]):
         try:
-            placsp.INDICE.cargar(PAGINAS_PLACSP)
+            cargar_licitaciones(2 if a.demo else PAGINAS_PLACSP)
             print("Licitaciones:", placsp.INDICE.cobertura())
         except Exception as e:  # noqa: BLE001
             placsp_ok = False
