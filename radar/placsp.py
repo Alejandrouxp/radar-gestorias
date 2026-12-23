@@ -4,6 +4,8 @@ Se lee el feed oficial de "licitaciones publicadas en los perfiles del contratan
 (formato CODICE), que se publica de dos maneras con los mismos datos:
 
 - Ficheros mensuales ZIP, regenerados cada madrugada: cubren todo el mes. Son la base del índice.
+  Un mes completo pesa ~190 MB y el servidor va a ~300 KB/s y corta a los ~11 minutos, así que se
+  aprovecha lo que haya llegado y el resto se pide por páginas.
 - Páginas ATOM de ~9 MB con unos cientos de actualizaciones. En día laborable una página cubre
   alrededor de UNA HORA, así que solo sirven para completar lo más reciente.
 
@@ -18,14 +20,17 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import re
+import struct
 import sys
 import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
-import zipfile
+import zlib
 from datetime import date, timedelta
 from pathlib import Path
+from urllib.parse import urljoin
 
 import httpx
 
@@ -35,6 +40,8 @@ from .util import contiene_palabras, hoy, http
 SERVIDORES = ("https://contrataciondelestado.es", "https://contrataciondelsectorpublico.gob.es")  # mismos datos
 FEED = SERVIDORES[0] + "/sindicacion/sindicacion_643/licitacionesPerfilesContratanteCompleto3.atom"
 FEED_MES = FEED.removesuffix(".atom") + "_{:%Y%m}.zip"
+MAX_PAGINAS = 60                      # una semana acumulada son ~25
+MINIMO_APROVECHABLE = 20_000_000      # bytes de un fichero mensual cortado; con menos se reintenta
 FUENTE = "Plataforma de Contratación del Sector Público (Ministerio de Hacienda)"
 
 NS = {
@@ -116,15 +123,20 @@ def _con_reintentos(url: str, leer, intentos: int = 4, espera: float = 20):
 
 
 def descargar_mes(mes: date, destino: Path) -> bool:
-    """Baja el ZIP de un mes. False si no está publicado."""
+    """Baja el ZIP de un mes, quizá cortado (ver leer_mes). False si no está publicado."""
     def bajar(url):
         with http().stream("GET", url) as r:
             r.raise_for_status()
             with destino.open("wb") as f:
-                for trozo in r.iter_bytes(1 << 20):
-                    f.write(trozo)
-        if not zipfile.is_zipfile(destino):  # descarga cortada o página de error
-            raise OSError("fichero mensual incompleto")
+                try:
+                    for trozo in r.iter_bytes(1 << 20):
+                        f.write(trozo)
+                except httpx.TransportError:
+                    if f.tell() < MINIMO_APROVECHABLE:
+                        raise
+        with destino.open("rb") as f:
+            if f.read(4) != b"PK\3\4":
+                raise OSError("no es un fichero ZIP")
     try:
         _con_reintentos(FEED_MES.format(mes), bajar)
     except httpx.HTTPStatusError as ex:
@@ -154,12 +166,69 @@ def _leer_feed(f, enlaces: dict | None = None):
                 enlaces[el.get("rel")] = el.get("href")
 
 
-def leer_zip(fichero: Path):
-    with zipfile.ZipFile(fichero) as z:
-        for nombre in z.namelist():
-            if nombre.endswith(".atom"):
-                with z.open(nombre) as f:
-                    yield from _leer_feed(f)
+def _miembros(fichero: Path):
+    """(nombre, contenido) de cada fichero de un ZIP, en orden. Si está cortado, acaba en (nombre, None).
+
+    Se leen las cabeceras locales porque el índice de un ZIP va al final: en uno cortado, zipfile no puede.
+    """
+    nombre = ""
+    with fichero.open("rb") as f:
+        while True:
+            c = f.read(30)
+            if c[:4] in (b"PK\1\2", b"PK\5\6"):  # índice final: están todos
+                return
+            if len(c) < 30:
+                break
+            firma, _, marcas, metodo, _, _, crc, tam, _, n, extra = struct.unpack("<4sHHHHHIIIHH", c)
+            if firma != b"PK\3\4" or marcas & 8 or metodo not in (0, 8):
+                raise OSError("formato de ZIP inesperado")
+            nombre = f.read(n).decode("utf-8", "replace")
+            f.read(extra)
+            datos = f.read(tam)
+            if len(datos) < tam:
+                break
+            datos = zlib.decompress(datos, -15) if metodo == 8 else datos
+            if zlib.crc32(datos) != crc:
+                raise OSError("ZIP dañado")
+            yield nombre, datos
+    yield nombre, None
+
+
+def _tanda(nombre: str) -> str:
+    """'..._20261127_201859_2.atom' -> '20261127_201859'. La página de cabecera no lleva: ''."""
+    m = re.search(r"_(\d{8}_\d{6})(?:_\d+)?\.atom$", nombre)
+    return m[1] if m else ""
+
+
+def leer_mes(fichero: Path, recibir) -> tuple[bool, str, str | None]:
+    """Pasa cada licitación del fichero a recibir(d).
+
+    Devuelve (completo, sin_huecos, anterior): hasta qué fecha de actualización no falta nada, y la
+    dirección de la página que sigue hacia atrás a la más antigua del fichero.
+    """
+    hasta: dict[str, str] = {}      # tanda -> actualización más reciente
+    nombres, siguientes, completo, ultima = set(), set(), True, ""
+    for nombre, datos in _miembros(fichero):
+        ultima = max(ultima, _tanda(nombre))
+        if datos is None:
+            completo = False
+            break
+        enlaces: dict = {}
+        nombres.add(nombre.rsplit("/", 1)[-1])
+        for d in _leer_feed(io.BytesIO(datos), enlaces):
+            recibir(d)
+            t = _tanda(nombre)
+            hasta[t] = max(hasta.get(t, ""), d["actualizado"] or "")
+        if enlaces.get("next"):
+            siguientes.add(urljoin(FEED, enlaces["next"]))   # en los ZIP vienen relativos
+    # Cortado: la última tanda puede estar a medias, y la cabecera es más nueva que lo que falta
+    fiables = [h for t, h in hasta.items() if completo or (t and t < ultima)]
+    if not fiables:
+        raise OSError("fichero mensual sin datos aprovechables")
+    fuera = [u for u in siguientes if u.rsplit("/", 1)[-1] not in nombres]
+    if not completo:   # descarta los enlaces que llevan a la parte que falta
+        fuera = [u for u in fuera if _tanda(u) < min(t for t in hasta if t)]
+    return completo, max(fiables), min(fuera, key=_tanda, default=None)
 
 
 class _Indice:
@@ -192,41 +261,50 @@ class _Indice:
     def cargar_meses(self) -> None:
         """Lee el mes actual y el anterior. Solo conserva lo que sigue en plazo: el resto son cientos de miles."""
         primero = hoy().replace(day=1)
+        anterior = (primero - timedelta(days=1)).replace(day=1)
         ultima: dict[str, str] = {}      # id -> fecha de su actualización más reciente
         vivas: dict[str, dict] = {}
         publicado = ""
+
+        def recibir(d: dict) -> None:
+            nonlocal publicado
+            u = d["actualizado"] or ""
+            publicado = max(publicado, d["publicado"] or "")
+            if u < ultima.get(d["id"], ""):
+                return
+            ultima[d["id"]] = u
+            if _en_plazo(d):
+                vivas[d["id"]] = d
+            else:
+                vivas.pop(d["id"], None)
+
+        sin_huecos, enlace = None, None
         with tempfile.TemporaryDirectory() as carpeta:
             zip_mes = Path(carpeta, "mes.zip")
-            for mes in ((primero - timedelta(days=1)).replace(day=1), primero):
-                if not descargar_mes(mes, zip_mes):
-                    if mes == primero and hoy().day <= 2:
-                        continue
-                    raise OSError(f"no está el fichero de {mes:%Y-%m}")
-                for d in leer_zip(zip_mes):
-                    u = d["actualizado"] or ""
-                    publicado = max(publicado, d["publicado"] or "")
-                    if u < ultima.get(d["id"], ""):
-                        continue
-                    ultima[d["id"]] = u
-                    if _en_plazo(d):
-                        vivas[d["id"]] = d
-                    else:
-                        vivas.pop(d["id"], None)
-        if not ultima:
-            raise OSError("los ficheros mensuales no traen licitaciones")
-        # Lo ya leído de la cabeza del feed que se haya cerrado o anulado se resuelve por fecha en _guardar
+            if descargar_mes(primero, zip_mes):
+                _, sin_huecos, enlace = leer_mes(zip_mes, recibir)
+            elif hoy().day > 2:
+                raise OSError(f"no está el fichero de {primero:%Y-%m}")
+            if not descargar_mes(anterior, zip_mes):
+                raise OSError(f"no está el fichero de {anterior:%Y-%m}")
+            completo, tope, _ = leer_mes(zip_mes, recibir)
+        if sin_huecos is None:
+            sin_huecos = tope            # lo que falte lo trae completar(), desde la cabecera
+        elif not completo:
+            # falta el final del mes anterior: se lee hacia atrás desde el principio del actual
+            if not enlace or not self.cargar(MAX_PAGINAS, parar_en=tope, url=enlace, recibir=recibir):
+                raise OSError(f"faltan licitaciones de {anterior:%Y-%m}")
         self._guardar(list(vivas.values()))
         with self._lock:
             self.desde = min(ultima.values())
             self.hasta = max(self.hasta or "", max(ultima.values()))
             self.publicado = max(self.publicado or "", publicado)
-            self._sin_huecos = max(ultima.values())
+            self._sin_huecos = sin_huecos
 
     def completar(self) -> None:
         """Lee las páginas publicadas después de los ficheros mensuales, sin dejar huecos."""
-        paginas = 60   # una semana acumulada son ~25
-        if not self.cargar(paginas, parar_en=self._sin_huecos):
-            raise OSError(f"faltan licitaciones: {paginas} páginas no bastan")
+        if not self.cargar(MAX_PAGINAS, parar_en=self._sin_huecos):
+            raise OSError(f"faltan licitaciones: {MAX_PAGINAS} páginas no bastan")
         self._sin_huecos = self.hasta
 
     def exportar(self, fichero: str | Path) -> None:
@@ -255,12 +333,15 @@ class _Indice:
                     self.hasta = u
                 self.publicado = max(self.publicado or "", d["publicado"] or "") or None
 
-    def cargar(self, paginas: int, parar_en: str | None = None) -> bool:
+    def cargar(self, paginas: int, parar_en: str | None = None, url: str = FEED, recibir=None) -> bool:
         """Lee páginas de la más nueva a la más vieja. True si llegó hasta `parar_en` (o al final del feed)."""
-        url = FEED
         for _ in range(paginas):
             entradas, url = self._pagina(url)
-            self._guardar(entradas)
+            if recibir:
+                for d in entradas:
+                    recibir(d)
+            else:
+                self._guardar(entradas)
             if not url or (parar_en and entradas and min(e["actualizado"] or "" for e in entradas) <= parar_en):
                 return True
         return False

@@ -1,3 +1,4 @@
+import io
 import zipfile
 from datetime import timedelta
 
@@ -42,7 +43,7 @@ def test_carga_dos_meses_y_se_queda_con_la_ultima_version(indice, monkeypatch, t
 
     def descargar(mes, destino):
         pedidos.append(mes)
-        if len(pedidos) == 1:
+        if len(pedidos) == 2:
             escribir_zip(destino, [entrada("A", "PUB", dia(9), dia(-40)), entrada("B", "PUB", dia(9), dia(-40))])
         else:   # dentro del mes, el orden de las páginas no está garantizado
             escribir_zip(destino, [entrada("B", "ANUL", dia(9), dia(-1)), entrada("C", "PUB", dia(5), dia(-2))],
@@ -52,7 +53,7 @@ def test_carga_dos_meses_y_se_queda_con_la_ultima_version(indice, monkeypatch, t
     indice.cargar_meses()
     assert sorted(indice.datos) == ["A", "C"]          # B se anuló y D ya cerró
     assert (indice.desde, indice.hasta) == (dia(-40), dia(-1))
-    assert pedidos[1] == hoy().replace(day=1) and pedidos[0].day == 1 and pedidos[0] < pedidos[1]
+    assert pedidos[0] == hoy().replace(day=1) and pedidos[1].day == 1 and pedidos[1] < pedidos[0]
 
     indice.exportar(tmp_path / "i.json.gz")
     copia = placsp._Indice()
@@ -64,7 +65,7 @@ def test_carga_dos_meses_y_se_queda_con_la_ultima_version(indice, monkeypatch, t
 def test_descarga_reintenta_y_rechaza_ficheros_cortados(monkeypatch, tmp_path):
     escribir_zip(tmp_path / "bueno.zip", [entrada("A", "PUB", dia(9), dia(-1))])
     bueno = (tmp_path / "bueno.zip").read_bytes()
-    respuestas = iter([(503, b""), (200, bueno[:50]), (200, bueno)])
+    respuestas = iter([(503, b""), (200, b"<html>mantenimiento</html>"), (200, bueno)])
 
     def responder(peticion):
         estado, cuerpo = next(respuestas)
@@ -72,7 +73,42 @@ def test_descarga_reintenta_y_rechaza_ficheros_cortados(monkeypatch, tmp_path):
     monkeypatch.setattr(placsp, "http", lambda: httpx.Client(transport=httpx.MockTransport(responder)))
     monkeypatch.setattr(placsp.time, "sleep", lambda s: None)
     assert placsp.descargar_mes(hoy(), tmp_path / "z.zip")
-    assert [d["id"] for d in placsp.leer_zip(tmp_path / "z.zip")] == ["A"]
+    ids = []
+    assert placsp.leer_mes(tmp_path / "z.zip", lambda d: ids.append(d["id"])) == (True, dia(-1), None)
+    assert ids == ["A"]
+
+
+def test_mes_anterior_cortado_se_completa_por_paginas(indice, monkeypatch):
+    base = placsp.FEED.removesuffix(".atom")
+
+    def zip_de(ficheros):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+            for nombre, texto in ficheros:
+                z.writestr(nombre, texto)
+        return b.getvalue()
+    n = "feed_{}.atom".format
+    actual = zip_de([("feed.atom", pagina([entrada("X", "PUB", dia(9), dia(-1))], base + "_20260110_200000.atom")),
+                     (base.rsplit("/")[-1] + "_20260110_200000.atom",
+                      pagina([entrada("Y", "PUB", dia(9), dia(-20))], base.rsplit("/")[-1] + "_20251230_200000.atom"))])
+    previo = zip_de([("feed.atom", pagina([entrada("P", "PUB", dia(9), dia(-22))])),
+                     (n("20251201_200000"), pagina([entrada("V", "PUB", dia(9), dia(-40))])),
+                     (n("20251230_200000"), pagina([entrada("Q", "PUB", dia(9), dia(-23))])),
+                     (n("20251230_200000_1"), pagina([entrada("R", "PUB", dia(9), dia(-24))] * 50))])
+    previo = previo[:previo.rindex(b"PK\1\2", 0, previo.index(b"PK\1\2") + 4) - 20]   # corta el último fichero
+    meses = iter([actual, previo])
+    monkeypatch.setattr(placsp, "descargar_mes", lambda mes, destino: destino.write_bytes(next(meses)))
+    paginas = {base + "_20251230_200000.atom": ([entrada("Q", "PUB", dia(9), dia(-23))], base + "_20251230_200000_1.atom"),
+               base + "_20251230_200000_1.atom": ([entrada("R", "PUB", dia(9), dia(-24)), entrada("V", "RES", dia(9), dia(-41))], None)}
+    pedidas = []
+
+    def responder(peticion):
+        pedidas.append(str(peticion.url))
+        return httpx.Response(200, text=pagina(*paginas[pedidas[-1]]))
+    monkeypatch.setattr(placsp, "http", lambda: httpx.Client(transport=httpx.MockTransport(responder)))
+    indice.cargar_meses()
+    assert sorted(indice.datos) == ["P", "Q", "R", "V", "X", "Y"]
+    assert pedidas == list(paginas) and indice._sin_huecos == dia(-1)
 
 
 def test_mes_sin_publicar(monkeypatch, tmp_path):
