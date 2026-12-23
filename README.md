@@ -146,7 +146,7 @@ Cada lunes, `.github/workflows/aviso-semanal.yml` busca lo nuevo y lo que cierra
 ## Límites y avisos
 
 - Resultados **orientativos**: verifica siempre en la convocatoria, el pliego o la norma oficial.
-- Licitaciones: se indexan las publicadas o actualizadas este mes y el anterior en el feed oficial de la PLACSP. El índice tarda unos 15 minutos en completarse después de arrancar, y la fuente a veces publica con varios días de retraso. Algunas comunidades tienen plataformas propias que se agregan con retraso.
+- Licitaciones: se indexan las publicadas o actualizadas este mes y el anterior en el feed oficial de la PLACSP. El índice tarda una media hora en completarse después de arrancar, y la fuente a veces publica con varios días de retraso. Algunas comunidades tienen plataformas propias que se agregan con retraso.
 - Plazos: solo procedimiento administrativo (Ley 39/2015). No calcula plazos procesales/judiciales. Los festivos locales hay que indicarlos.
 - Uso responsable de las APIs públicas: el servidor usa caché y pocas peticiones simultáneas.
 
