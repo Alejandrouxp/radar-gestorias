@@ -5,9 +5,11 @@ Se lee el feed oficial de "licitaciones publicadas en los perfiles del contratan
 
 - Ficheros mensuales ZIP, regenerados cada madrugada: cubren todo el mes. Son la base del índice.
   Un mes completo pesa ~190 MB y el servidor va a ~300 KB/s y corta a los ~11 minutos, así que se
-  aprovecha lo que haya llegado y el resto se pide por páginas.
+  aprovecha lo que haya llegado y el resto se pide por páginas. El límite es por conexión.
 - Páginas ATOM de ~9 MB con unos cientos de actualizaciones. En día laborable una página cubre
   alrededor de UNA HORA, así que solo sirven para completar lo más reciente.
+
+Una dirección que no existe responde 200 con una página HTML, no 404.
 
 Se publica por tandas, normalmente una cada noche, pero a veces tarda más de una semana (la del
 22/12/2026 traía desde el día 15). Por eso cada licitación lleva dos fechas: `actualizado` (cuándo
@@ -28,6 +30,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import urljoin
@@ -40,7 +43,8 @@ from .util import contiene_palabras, hoy, http
 SERVIDORES = ("https://contrataciondelestado.es", "https://contrataciondelsectorpublico.gob.es")  # mismos datos
 FEED = SERVIDORES[0] + "/sindicacion/sindicacion_643/licitacionesPerfilesContratanteCompleto3.atom"
 FEED_MES = FEED.removesuffix(".atom") + "_{:%Y%m}.zip"
-MAX_PAGINAS = 60                      # una semana acumulada son ~25
+MAX_PAGINAS = 100                     # una semana acumulada son ~40
+SIMULTANEAS = 4                       # páginas a la vez
 MINIMO_APROVECHABLE = 20_000_000      # bytes de un fichero mensual cortado; con menos se reintenta
 FUENTE = "Plataforma de Contratación del Sector Público (Ministerio de Hacienda)"
 
@@ -109,6 +113,10 @@ def _en_plazo(d: dict) -> bool:
     return d["_estado"] == "PUB" and (d["fin_presentacion"] or "") >= hoy().isoformat()
 
 
+class NoPublicado(OSError):
+    """El servidor responde, pero con una página HTML en lugar del fichero."""
+
+
 def _con_reintentos(url: str, leer, intentos: int = 4, espera: float = 20):
     """Llama a leer(url), alternando los dos servidores oficiales. Un 404 no se reintenta."""
     for n in range(1, intentos + 1):
@@ -135,10 +143,13 @@ def descargar_mes(mes: date, destino: Path) -> bool:
                     if f.tell() < MINIMO_APROVECHABLE:
                         raise
         with destino.open("rb") as f:
-            if f.read(4) != b"PK\3\4":
-                raise OSError("no es un fichero ZIP")
+            firma = f.read(4)
+        if firma != b"PK\3\4":
+            raise NoPublicado(url)
     try:
         _con_reintentos(FEED_MES.format(mes), bajar)
+    except NoPublicado:
+        return False
     except httpx.HTTPStatusError as ex:
         if ex.response.status_code == 404:
             return False
@@ -153,6 +164,8 @@ def _leer_feed(f, enlaces: dict | None = None):
     for evento, el in ET.iterparse(f, events=("start", "end")):
         if raiz is None:
             raiz = el
+            if el.tag != a + "feed":
+                raise NoPublicado(el.tag)
         if el.tag == a + "entry":
             en_entrada = evento == "start"
             if evento == "end":
@@ -192,6 +205,12 @@ def _miembros(fichero: Path):
                 raise OSError("ZIP dañado")
             yield nombre, datos
     yield nombre, None
+
+
+def _siguiente_probable(url: str) -> str | None:
+    """Las páginas de una tanda se numeran: X.atom, X_1.atom, X_2.atom... Así se pueden pedir varias a la vez."""
+    m = re.fullmatch(r"(.*_\d{8}_\d{6})(?:_(\d+))?\.atom", url)
+    return f"{m[1]}_{int(m[2] or 0) + 1}.atom" if m else None
 
 
 def _tanda(nombre: str) -> str:
@@ -250,13 +269,39 @@ class _Indice:
         self._lock = threading.Lock()
         self._hilo: threading.Thread | None = None
 
-    def _pagina(self, url: str):
+    def _pagina(self, url: str, intentos: int = 4):
         def leer(u):
             r = http().get(u)
             r.raise_for_status()
             enlaces: dict = {}
-            return list(_leer_feed(io.BytesIO(r.content), enlaces)), enlaces.get("next")
-        return _con_reintentos(url, leer)
+            entradas = list(_leer_feed(io.BytesIO(r.content), enlaces))
+            return entradas, urljoin(url, enlaces["next"]) if enlaces.get("next") else None
+        return _con_reintentos(url, leer, intentos)
+
+    def _paginas(self, url: str | None):
+        """Páginas en orden, de más nueva a más vieja, pidiendo por adelantado las que probablemente siguen."""
+        with ThreadPoolExecutor(SIMULTANEAS) as ex:
+            pedidas: dict = {}
+            try:
+                while url:
+                    futuro = pedidas.pop(url, None)
+                    prevista = url
+                    for _ in range(SIMULTANEAS - 1):
+                        prevista = _siguiente_probable(prevista)
+                        if not prevista:
+                            break
+                        if prevista not in pedidas:
+                            pedidas[prevista] = ex.submit(self._pagina, prevista, 1)
+                    try:
+                        entradas, url = futuro.result() if futuro else self._pagina(url)
+                    except (httpx.HTTPError, OSError, ET.ParseError):
+                        if futuro is None:
+                            raise
+                        entradas, url = self._pagina(url)
+                    yield entradas, url
+            finally:
+                for f in pedidas.values():
+                    f.cancel()
 
     def cargar_meses(self) -> None:
         """Lee el mes actual y el anterior. Solo conserva lo que sigue en plazo: el resto son cientos de miles."""
@@ -280,14 +325,16 @@ class _Indice:
 
         sin_huecos, enlace = None, None
         with tempfile.TemporaryDirectory() as carpeta:
-            zip_mes = Path(carpeta, "mes.zip")
-            if descargar_mes(primero, zip_mes):
-                _, sin_huecos, enlace = leer_mes(zip_mes, recibir)
+            zips = Path(carpeta, "actual.zip"), Path(carpeta, "anterior.zip")
+            with ThreadPoolExecutor(2) as ex:
+                hay_actual, hay_anterior = ex.map(descargar_mes, (primero, anterior), zips)
+            if hay_actual:
+                _, sin_huecos, enlace = leer_mes(zips[0], recibir)
             elif hoy().day > 2:
                 raise OSError(f"no está el fichero de {primero:%Y-%m}")
-            if not descargar_mes(anterior, zip_mes):
+            if not hay_anterior:
                 raise OSError(f"no está el fichero de {anterior:%Y-%m}")
-            completo, tope, _ = leer_mes(zip_mes, recibir)
+            completo, tope, _ = leer_mes(zips[1], recibir)
         if sin_huecos is None:
             sin_huecos = tope            # lo que falte lo trae completar(), desde la cabecera
         elif not completo:
@@ -335,8 +382,7 @@ class _Indice:
 
     def cargar(self, paginas: int, parar_en: str | None = None, url: str = FEED, recibir=None) -> bool:
         """Lee páginas de la más nueva a la más vieja. True si llegó hasta `parar_en` (o al final del feed)."""
-        for _ in range(paginas):
-            entradas, url = self._pagina(url)
+        for n, (entradas, url) in enumerate(self._paginas(url), 1):
             if recibir:
                 for d in entradas:
                     recibir(d)
@@ -344,6 +390,8 @@ class _Indice:
                 self._guardar(entradas)
             if not url or (parar_en and entradas and min(e["actualizado"] or "" for e in entradas) <= parar_en):
                 return True
+            if n >= paginas:
+                return False
         return False
 
     def _bucle(self) -> None:
