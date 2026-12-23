@@ -9,6 +9,9 @@ Se lee el feed oficial de "licitaciones publicadas en los perfiles del contratan
 - Páginas ATOM de ~9 MB con unos cientos de actualizaciones. En día laborable una página cubre
   alrededor de UNA HORA, así que solo sirven para completar lo más reciente.
 
+De día el servidor baja a ~50 KB/s y una carga completa llevaría horas. Por eso una tarea de GitHub la
+hace de madrugada y guarda el índice en la rama `datos` (INDICE_PUBLICADO), que es lo que leen la web y el aviso.
+
 Una dirección que no existe responde 200 con una página HTML, no 404.
 
 Se publica por tandas, normalmente una cada noche, pero a veces tarda más de una semana (la del
@@ -22,6 +25,7 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import os
 import re
 import struct
 import sys
@@ -46,6 +50,9 @@ FEED_MES = FEED.removesuffix(".atom") + "_{:%Y%m}.zip"
 MAX_PAGINAS = 100                     # una semana acumulada son ~40
 SIMULTANEAS = 4                       # páginas a la vez
 MINIMO_APROVECHABLE = 20_000_000      # bytes de un fichero mensual cortado; con menos se reintenta
+INDICE_PUBLICADO = os.environ.get(
+    "RADAR_INDICE_URL", "https://raw.githubusercontent.com/Alejandrouxp/radar-gestorias/datos/licitaciones.json.gz")
+MAX_DIAS_SIN_COMPROBAR = 2            # con un índice más viejo hay que ir a la fuente oficial
 FUENTE = "Plataforma de Contratación del Sector Público (Ministerio de Hacienda)"
 
 NS = {
@@ -253,16 +260,17 @@ def leer_mes(fichero: Path, recibir) -> tuple[bool, str, str | None]:
 class _Indice:
     """Índice en memoria de licitaciones, alimentado en segundo plano desde el feed oficial.
 
-    Al arrancar lee la página más reciente (para responder enseguida), después los ficheros
-    del mes actual y el anterior, y luego refresca la cabeza del feed cada `refresco` segundos.
+    Cada `refresco` segundos lee el índice publicado en GitHub. Solo si falta o es viejo va a la
+    fuente oficial: la página más reciente, los ficheros mensuales y las páginas posteriores.
     """
 
-    def __init__(self, refresco: int = 1800):
+    def __init__(self, refresco: int = 3600):
         self.refresco = refresco
         self.datos: dict[str, dict] = {}
         self.desde: str | None = None      # fecha de actualización más antigua cubierta
         self.hasta: str | None = None      # más reciente
         self.publicado: str | None = None    # última tanda oficial leída
+        self.comprobado: str | None = None   # último día en que se llegó al final del feed oficial
         self._sin_huecos: str | None = None  # hasta aquí no falta nada: las páginas se leen de más nueva a más vieja
         self.cargando = False
         self.error: str | None = None
@@ -353,19 +361,43 @@ class _Indice:
         if not self.cargar(MAX_PAGINAS, parar_en=self._sin_huecos):
             raise OSError(f"faltan licitaciones: {MAX_PAGINAS} páginas no bastan")
         self._sin_huecos = self.hasta
+        self.comprobado = hoy().isoformat()
+
+    def al_dia(self) -> bool:
+        limite = (hoy() - timedelta(days=MAX_DIAS_SIN_COMPROBAR)).isoformat()
+        return (self.comprobado or "") >= limite
 
     def exportar(self, fichero: str | Path) -> None:
         with self._lock:
             datos = {"desde": self.desde, "hasta": self.hasta, "publicado": self.publicado,
+                     "comprobado": self.comprobado, "sin_huecos": self._sin_huecos,
                      "licitaciones": list(self.datos.values())}
         with gzip.open(fichero, "wt", encoding="utf-8") as f:
             json.dump(datos, f, ensure_ascii=False)
 
-    def importar(self, fichero: str | Path) -> None:
+    def importar(self, fichero) -> None:
+        """Sustituye el índice por el de un fichero (ruta u objeto abierto) hecho con exportar()."""
         with gzip.open(fichero, "rt", encoding="utf-8") as f:
             datos = json.load(f)
-        self._guardar(datos["licitaciones"])
-        self.desde, self.hasta, self.publicado = datos["desde"], datos["hasta"], datos["publicado"]
+        with self._lock:
+            self.datos = {d["id"]: d for d in datos["licitaciones"]}
+            self.desde, self.hasta, self.publicado = datos["desde"], datos["hasta"], datos["publicado"]
+            self.comprobado, self._sin_huecos = datos["comprobado"], datos["sin_huecos"]
+
+    def importar_publicado(self) -> None:
+        r = http().get(INDICE_PUBLICADO)
+        r.raise_for_status()
+        nuevo = _Indice()
+        nuevo.importar(io.BytesIO(r.content))
+        if (nuevo.hasta or "", nuevo.comprobado or "") > (self.hasta or "", self.comprobado or ""):
+            self.importar(io.BytesIO(r.content))
+
+    def actualizar(self) -> None:
+        """Pone el índice al día desde la fuente oficial; si está vacío, lo carga entero."""
+        if not self._sin_huecos:
+            self.cargar_meses()
+        self.completar()
+        self._purgar()
 
     def _guardar(self, entradas: list[dict]) -> None:
         with self._lock:
@@ -395,15 +427,17 @@ class _Indice:
         return False
 
     def _bucle(self) -> None:
-        completo = False
         while True:
-            self.cargando = not completo
             try:
-                if not completo:
-                    self.cargar(1)
-                    self.cargar_meses()
-                    completo = True
-                self.completar()
+                self.importar_publicado()
+            except Exception as ex:  # noqa: BLE001
+                self.error = f"{type(ex).__name__}: {ex}"
+            try:
+                if not self.al_dia():
+                    self.cargando = not self._sin_huecos
+                    if self.cargando:
+                        self.cargar(1)   # para responder algo enseguida
+                    self.actualizar()
                 self.error = None
             except Exception as ex:  # noqa: BLE001
                 self.error = f"{type(ex).__name__}: {ex}"
@@ -412,11 +446,11 @@ class _Indice:
             time.sleep(self.refresco)
 
     def _purgar(self) -> None:
-        """Quita licitaciones cuyo plazo terminó hace más de 7 días, para no crecer sin fin."""
+        """Deja lo que sigue en plazo y lo publicado en los últimos 7 días, para no crecer sin fin."""
         limite = date.fromordinal(hoy().toordinal() - 7).isoformat()
         with self._lock:
             self.datos = {k: v for k, v in self.datos.items()
-                          if (v["fin_presentacion"] or "9999") >= limite or (v["actualizado"] or "")[:10] >= limite}
+                          if _en_plazo(v) or (v["publicado"] or "")[:10] >= limite}
 
     def arrancar(self) -> None:
         if self._hilo is None:
@@ -431,7 +465,8 @@ class _Indice:
 
     def cobertura(self) -> dict:
         return {"licitaciones_en_indice": len(self.datos), "actualizadas_desde": self.desde,
-                "actualizadas_hasta": self.hasta, "ultima_publicacion": self.publicado, "cargando_en_segundo_plano": self.cargando,
+                "actualizadas_hasta": self.hasta, "ultima_publicacion": self.publicado,
+                "comprobado": self.comprobado, "cargando_en_segundo_plano": self.cargando,
                 "ultimo_error": self.error}
 
 
@@ -493,8 +528,9 @@ def buscar_licitaciones(
 
 
 if __name__ == "__main__":  # python -m radar.placsp licitaciones.json.gz
-    INDICE.cargar_meses()
-    print("Ficheros mensuales:", INDICE.cobertura(), flush=True)
-    INDICE.completar()
+    if Path(sys.argv[1]).exists():
+        INDICE.importar(sys.argv[1])
+        print("Índice anterior:", INDICE.cobertura(), flush=True)
+    INDICE.actualizar()
     INDICE.exportar(sys.argv[1])
     print(INDICE.cobertura())

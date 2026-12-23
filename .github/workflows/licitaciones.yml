@@ -1,45 +1,44 @@
-# Descarga las licitaciones oficiales y las deja como artefacto "licitaciones" para el trabajo que la llame.
-# La web oficial a veces no responde a algunas máquinas de GitHub: cada intento usa una máquina distinta.
-name: Cargar licitaciones
+# Pone al día el índice de licitaciones cada madrugada, cuando la web oficial va rápida, y lo guarda en la
+# rama "datos" (un solo commit, sin historial). Lo leen la web y el aviso semanal.
+# Hay varias pasadas porque esa web no responde a algunas máquinas de GitHub; si no hay nada nuevo, acaban enseguida.
+name: Actualizar licitaciones
 
 on:
-  workflow_call:
+  schedule:
+    - cron: "7 0 * * *"
+    - cron: "7 2 * * *"
+    - cron: "7 4 * * *"
+  workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency: licitaciones
 
 jobs:
-  intento1:
+  actualizar:
     runs-on: ubuntu-latest
-    outputs:
-      ok: ${{ steps.cargar.outcome == 'success' }}
-    steps: &pasos
+    timeout-minutes: 100
+    steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - run: pip install "httpx>=0.27" tzdata
-      - id: cargar
-        continue-on-error: true
-        timeout-minutes: 60
-        run: python -u -m radar.placsp licitaciones.json.gz
-      - if: steps.cargar.outcome == 'success'
-        uses: actions/upload-artifact@v4
-        with:
-          name: licitaciones
-          path: licitaciones.json.gz
-          retention-days: 3
-
-  intento2:
-    needs: intento1
-    if: needs.intento1.outputs.ok != 'true'
-    runs-on: ubuntu-latest
-    outputs:
-      ok: ${{ steps.cargar.outcome == 'success' }}
-    steps: *pasos
-
-  intento3:
-    needs: [intento1, intento2]
-    if: ${{ !cancelled() && needs.intento1.outputs.ok != 'true' && needs.intento2.outputs.ok != 'true' }}
-    runs-on: ubuntu-latest
-    steps: *pasos
+      - name: Recuperar el índice anterior
+        run: |
+          if git fetch --depth 1 origin datos; then
+            git show FETCH_HEAD:licitaciones.json.gz > licitaciones.json.gz
+          else
+            echo "Aún no hay índice: se carga entero."
+          fi
+      - run: python -u -m radar.placsp licitaciones.json.gz
+      - name: Publicar en la rama datos
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan datos-nuevo
+          git rm -rq --cached .
+          git add -f licitaciones.json.gz
+          git commit -qm "Índice de licitaciones"
+          git push -f origin HEAD:datos

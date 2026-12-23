@@ -148,3 +148,29 @@ def test_una_pagina_html_no_pasa_por_final_del_feed(indice, monkeypatch):
     monkeypatch.setattr(placsp.time, "sleep", lambda s: None)
     with pytest.raises(OSError):
         indice.cargar(5)
+
+
+def test_la_web_usa_el_indice_publicado_y_solo_si_es_mas_nuevo(indice, monkeypatch, tmp_path):
+    def publicar(comprobado, *ids):
+        i = placsp._Indice()
+        i._guardar([{"id": x, "actualizado": dia(-1), "publicado": dia(0), "fin_presentacion": dia(5), "_estado": "PUB"} for x in ids])
+        i.comprobado, i._sin_huecos = comprobado, i.hasta
+        i.exportar(tmp_path / "i.gz")
+    monkeypatch.setattr(placsp, "http", lambda: httpx.Client(transport=httpx.MockTransport(
+        lambda p: httpx.Response(200, content=(tmp_path / "i.gz").read_bytes()))))
+    publicar(dia(0), "A", "B")
+    indice.importar_publicado()
+    assert sorted(indice.datos) == ["A", "B"] and indice.al_dia()
+    publicar(dia(-5), "A")
+    indice.importar_publicado()
+    assert sorted(indice.datos) == ["A", "B"]
+
+
+def test_actualizar_solo_lee_lo_nuevo_si_ya_hay_indice(indice, monkeypatch):
+    indice._sin_huecos = dia(-1)
+    monkeypatch.setattr(indice, "cargar_meses", lambda: pytest.fail("no debe cargar los meses"))
+    monkeypatch.setattr(indice, "_paginas", lambda url: iter([([
+        {"id": "N", "actualizado": dia(0), "publicado": dia(0), "fin_presentacion": dia(5), "_estado": "PUB"},
+        {"id": "V", "actualizado": dia(-2), "publicado": dia(-9), "fin_presentacion": None, "_estado": "RES"}], "x")]))
+    indice.actualizar()
+    assert list(indice.datos) == ["N"] and indice.comprobado == dia(0)

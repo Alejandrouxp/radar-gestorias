@@ -22,31 +22,7 @@ permissions:
 concurrency: aviso-semanal
 
 jobs:
-  preparar:
-    runs-on: ubuntu-latest
-    outputs:
-      hay: ${{ steps.ver.outputs.hay }}
-    steps:
-      - id: ver
-        env:
-          SUSCRIPTORES: ${{ secrets.RADAR_SUSCRIPTORES }}
-          MODO: ${{ inputs.modo }}
-        run: |
-          if [ -n "$SUSCRIPTORES" ] || [ "$MODO" = "Enviarme un ejemplo a mí" ]; then
-            echo "hay=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No hay suscriptores configurados: nada que hacer."
-          fi
-
-  licitaciones:
-    needs: preparar
-    if: needs.preparar.outputs.hay == 'true'
-    uses: ./.github/workflows/licitaciones.yml
-
   aviso:
-    needs: [preparar, licitaciones]
-    # aunque falten las licitaciones: el email lo dice y lleva las ayudas
-    if: ${{ !cancelled() && needs.preparar.outputs.hay == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -55,10 +31,6 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install "httpx>=0.27" tzdata
-      - uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: licitaciones
       - name: Preparar y enviar
         env:
           RADAR_SUSCRIPTORES: ${{ secrets.RADAR_SUSCRIPTORES }}
@@ -71,4 +43,4 @@ jobs:
             "Enviarme un ejemplo a mí") opcion=--a-mi ;;
             *) opcion= ;;
           esac
-          python -u -m radar.avisos $opcion --licitaciones licitaciones.json.gz
+          python -u -m radar.avisos $opcion
