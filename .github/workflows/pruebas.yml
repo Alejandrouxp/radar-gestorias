@@ -18,5 +18,21 @@ jobs:
           python-version: "3.11"
       - run: pip install "httpx>=0.27" tzdata pytest
       - run: pytest -q
-      - name: Aviso de ejemplo con datos reales
-        run: python -u -m radar.avisos --demo
+      - name: Diagnóstico temporal
+        timeout-minutes: 9
+        run: |
+          python -u - <<'PY'
+          from collections import Counter as C
+          from radar import bdns, placsp, avisos
+          r=bdns.buscar_ayudas(comunidad="madrid",beneficiario="autonomo",dias_atras=90,solo_abiertas=False,max_resultados=999,max_revisadas=400)
+          x=r["resultados"]; print("FUNNEL",r["revisadas"],len(x),r["fichas_no_leidas"])
+          y=[a for a in x if "instrumental" not in (a["tipo"] or "")]
+          print("tipos",C(a["tipo"] for a in x)); print("no instrumentales",len(y),C(a["plazo"]["estado"] for a in y))
+          for a in y:
+              if a["plazo"]["estado"]!="cerrada":
+                  print("-",a["codigo_bdns"],a["fecha_registro"],a["plazo"]["estado"],a["plazo"]["fin"],"|",",".join(s.split()[0] for s in a["sectores"])[:60],"|",a["titulo"][:75],"|",(a["plazo"]["texto_plazo"] or "")[:60])
+          avisos.cargar_licitaciones(3)
+          d=[l for l in placsp.INDICE.todas()]
+          m=[l for l in d if (l["nuts"] or "").startswith("ES30")]
+          print("lic",len(d),"estados",C(l["_estado"] for l in d),"madrid",len(m),"madrid PUB",sum(l["_estado"]=="PUB" for l in m),"cpv909",sum(any(c.startswith("909") for c in l["cpv"]) for l in m))
+          PY
